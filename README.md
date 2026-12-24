@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/images/banner-bali.jpg" alt="Neon Coast City: the title screen with Mount Agung at sunrise" width="100%">
+  <img src="docs/images/banner.jpg" alt="Neon Coast City: the logo over a Kuta shopping street at night" width="100%">
 </p>
 
 <h3 align="center">An open-world crime sandbox in full 3D, written in vanilla JavaScript and hand-written WebGL2.</h3>
@@ -23,8 +23,8 @@
 
 ---
 
-**Neon Coast City** is a third-person open-city game with a modern neon-Miami
-look. You can steal cars, outrun the police and work through five missions
+**Neon Coast City** is a third-person open-city game set on a neon-lit island
+inspired by Bali. You can steal cars, outrun the police and work through five missions
 across a tropical island of beach towns, temples, rice fields and volcanoes,
 with a toll road over the bay. The city cycles from sunrise to midnight.
 
@@ -40,7 +40,23 @@ game starts, all in plain JavaScript. Open `index.html` and play.
 
 <table>
   <tr>
-    <td width="50%"><img src="docs/images/bali-village.jpg" alt="A village road lined with bamboo penjor, a temple gate and a volcano behind"></td>
+    <td width="50%"><img src="docs/images/people.jpg" alt="Seven townspeople in T-shirts, shorts, sarongs and skirts at a crossing"></td>
+    <td width="50%"><img src="docs/images/temple.jpg" alt="A walled temple with a split gate and a many-tiered meru"></td>
+  </tr>
+  <tr>
+    <td align="center"><sub>The people of Kuta</sub></td>
+    <td align="center"><sub>A village temple</sub></td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="docs/images/kuta-night.jpg" alt="Shops with striped awnings and lit windows at night"></td>
+    <td width="50%"><img src="docs/images/aerial.jpg" alt="Tiled roofs, palms and the beach from the air, volcanoes behind"></td>
+  </tr>
+  <tr>
+    <td align="center"><sub>Kuta after dark</sub></td>
+    <td align="center"><sub>The town from above</sub></td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="docs/images/village.jpg" alt="A village road lined with bamboo penjor, a volcano behind"></td>
     <td width="50%"><img src="docs/images/tanah-lot.jpg" alt="The Tanah Lot sea temple at sunset"></td>
   </tr>
   <tr>
@@ -48,16 +64,18 @@ game starts, all in plain JavaScript. Open `index.html` and play.
     <td align="center"><sub>Tanah Lot at sunset</sub></td>
   </tr>
   <tr>
-    <td width="50%"><img src="docs/images/kuta-sunset.jpg" alt="Umbrellas on Kuta beach at sunset, planes on the runway behind"></td>
+    <td width="50%"><img src="docs/images/police-chase.jpg" alt="Police cars with flashing lights racing through Benoa at night"></td>
     <td width="50%"><img src="docs/images/split-screen.jpg" alt="Two players on one screen in Kuta"></td>
   </tr>
   <tr>
-    <td align="center"><sub>Kuta beach</sub></td>
+    <td align="center"><sub>Four stars in Benoa</sub></td>
     <td align="center"><sub>Split screen</sub></td>
   </tr>
 </table>
 
-<sub>Every image above is a real in-game frame. The banner is the live title screen.</sub>
+<sub>Every image is rendered by the game itself. The camera was placed by hand, the
+people were lined up for their picture, and the banner is the title screen
+without its menu.</sub>
 
 ## ✨ Features
 
@@ -67,6 +85,10 @@ game starts, all in plain JavaScript. Open `index.html` and play.
   Mount Agung and Batur with its lake, Nusa Penida, and the sea temples of
   Tanah Lot and Uluwatu. Villages have walled temples with split gates,
   many-tiered meru and bamboo penjor along the road.
+- 🏛️ **Balinese architecture.** Buildings are put together from 37 parts
+  modelled in Blender: carved brick walls, shuttered windows, balconies,
+  shopfronts and little warung, tiled roofs with carved ridge ends, split
+  gates and meru towers. Windows light up room by room at night.
 - 🚗 **Arcade driving.** Cars accelerate, brake, reverse and drift with the
   handbrake. They take collision damage, smoke when hurt and blow up
   cartoonishly. There are five car types: compact, sedan, sports, box truck
@@ -74,7 +96,8 @@ game starts, all in plain JavaScript. Open `index.html` and play.
 - 🚨 **Wanted level (0–5 stars).** Crimes raise your heat. Cops spawn out of
   sight, then chase and ram you, and roadblocks appear at 3+ stars. Lose them
   and your heat cools off.
-- 🧍 **A living street.** Traffic follows the road graph, slows down for turns
+- 🧍 **A living street.** Everyone has a real face and hands, one of six
+  hairstyles or a shaved head, and clothes from tank tops to sarong and udeng. Traffic follows the road graph, slows down for turns
   and honks when it is blocked. Pedestrians wander, flee and get knocked down
   (cartoonish, no gore).
 - 🌅 **Day and night.** A full cycle takes 6 minutes. The sun moves, shadows
@@ -98,8 +121,8 @@ The game needs a browser with **WebGL2** (any current Chrome, Edge, Firefox or
 Safari). There is nothing to install.
 
 ```bash
-git clone https://github.com/awenwijaya/theft-local-game.git
-cd theft-local-game
+git clone https://github.com/awenwijaya/neon-coast-city.git
+cd neon-coast-city
 open index.html            # macOS  (Linux: xdg-open index.html)
 ```
 
@@ -242,8 +265,9 @@ codes are original to this game.
 
 ## 🔧 Under the hood
 
-Everything is generated at runtime. **There is not a single image, model or
-audio file in the game.**
+People and buildings come from `js/meshes.js`, made in Blender. Everything else
+is generated at runtime: **there is not a single image or audio file in the
+game.**
 
 <details>
 <summary><b>Renderer</b>: hand-written WebGL2 with HDR, shadows, bloom and ACES</summary>
@@ -262,13 +286,16 @@ audio file in the game.**
 </details>
 
 <details>
-<summary><b>City, sea and ground</b>: procedural buildings, props and an animated ocean</summary>
+<summary><b>City, sea and ground</b>: modular buildings, props and an animated ocean</summary>
 
-- Each building lot becomes real 3D geometry: podium, tower and crown
-  setbacks, glass curtain walls, art-deco hotels with neon tubes, offices,
-  tile-roof houses and warehouses.
-- Roofs carry HVAC units, cooling towers, solar panels, water tanks,
-  helipads, rooftop pools and blinking aviation lights.
+- Each wall is laid out from **32-unit modules**, one per map tile and floor:
+  houses, shops with awnings and signs, and small offices. About 11,000 parts
+  are drawn with **GPU instancing**, culled per part, with a simpler version
+  far away and in shadows.
+- Plaster, brick and wood grain are computed in the shader, so walls stay
+  sharp up close without texture files.
+- Hip roofs get ridge caps, eave tiles and carved corners. Flat roofs carry
+  AC units, solar panels, water tanks, dishes and rooftop pools.
 - Streets get curbs, lamps, traffic signals, benches, hydrants, palms,
   fountains, beach umbrellas and lifeguard huts. Volcanoes rise
   from terraced slopes, with Java and Lombok on the horizon.
@@ -280,12 +307,13 @@ audio file in the game.**
 </details>
 
 <details>
-<summary><b>Cars and people</b>: lofted car bodies and IK-animated pedestrians</summary>
+<summary><b>Cars and people</b>: lofted car bodies and skinned, IK-animated people</summary>
 
 - Cars have lofted bodies with glass, working head, tail and brake lights,
   spinning and steering wheels, and body roll and pitch.
-- People are smooth lathed figures with faces, varied hair, hats, sunglasses
-  and outfits, in three levels of detail by distance.
+- People are **skinned meshes** with a 20-bone skeleton, fingers included.
+  Bodies, hair and clothes are separate pieces, mixed into a new look for
+  every pedestrian, in three levels of detail by distance.
 - Walking and running use **inverse kinematics**. The stance foot stays
   planted and rolls from heel to toe, and walk, jog and sprint blend smoothly
   with speed, with lean, bounce and arm swing.
