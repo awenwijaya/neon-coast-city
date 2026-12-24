@@ -51,6 +51,30 @@ var Police = (function () {
     bustedT = 0;
     return b;
   };
+  // The player who got busted (or null), clearing the flag.
+  api.takeBusted = function () {
+    if (!bustedFlag) return null;
+    var who = bustedWho;
+    bustedFlag = false; bustedT = 0; bustedWho = null;
+    return who;
+  };
+
+  // Local players the police care about (split screen = 2, shared wanted level).
+  function targets(G) {
+    var L = G.players && G.players.length ? G.players : [G.player];
+    return L;
+  }
+  function nearestTarget(G, x, y) {
+    var L = targets(G), best = null, bd = Infinity;
+    for (var i = 0; i < L.length; i++) {
+      var p = L[i];
+      if (!p || p.hp <= 0 || p.frozen) continue;
+      var d = U.dist2(x, y, p.x, p.y);
+      if (d < bd) { bd = d; best = p; }
+    }
+    return best || L[0];
+  }
+  var spawnRR = 0, bustedWho = null;
 
   // Any cop car close enough to "see" the player (drives star flicker + decay)
   api.canSee = function (player) {
@@ -74,13 +98,12 @@ var Police = (function () {
   }
 
   function offScreen(x, y) {
-    var v = Camera.viewRect(220);
-    if (Camera.inView && Camera.inView(x, y, 2600)) return false;
-    return x < v.left || x > v.right || y < v.top || y > v.bottom;
+    if (Camera.anyInView(x, y, 2600)) return false;
+    return !Camera.anyInRect(x, y, 220);
   }
 
   function copAI(car, dt, G) {
-    var pl = G.player;
+    var pl = nearestTarget(G, car.x, car.y);
     var tx = pl.inCar ? pl.inCar.x : pl.x;
     var ty = pl.inCar ? pl.inCar.y : pl.y;
     var d = U.dist(car.x, car.y, tx, ty);
@@ -183,12 +206,15 @@ var Police = (function () {
 
   api.update = function (dt, G) {
     time += dt;
-    var player = G.player;
+    var pls = targets(G);
+    // each spawn round works around one player in turn (split screen)
+    var player = pls[spawnRR % pls.length] || G.player;
     var cars = Vehicles.list;
     var i;
 
-    // heat decay: only after DECAY_DELAY without a crime AND out of sight
-    var seen = api.canSee(player);
+    // heat decay: only after DECAY_DELAY without a crime AND out of sight of every cop
+    var seen = false;
+    for (i = 0; i < pls.length; i++) if (pls[i] && api.canSee(pls[i])) seen = true;
     if (seen) lastSeenT = time;
     if (!seen && time - lastCrimeT > CFG.WANTED.DECAY_DELAY) {
       heat = Math.max(0, heat - CFG.WANTED.DECAY_RATE * dt);
@@ -203,15 +229,17 @@ var Police = (function () {
     if (spawnT <= 0) {
       spawnT = 1.3;
       if (activeCops() < want) spawnCop(player);
+      spawnRR++;
     }
     if (stars === 0 && activeCops() > 0) {
       // chase over: cops give up and despawn off-screen
       var cars = Vehicles.list;
       for (var i = 0; i < cars.length; i++) {
         var c = cars[i];
-        if (c.active && c.isPolice && c.hp > 0 &&
-            U.dist2(c.x, c.y, player.x, player.y) > 900 * 900) {
-          c.active = false;
+        if (c.active && c.isPolice && c.hp > 0 && c.driver !== 'player') {
+          var near = false;
+          for (var q = 0; q < pls.length; q++) if (U.dist2(c.x, c.y, pls[q].x, pls[q].y) <= 900 * 900) near = true;
+          if (!near) c.active = false;
         }
       }
     }
@@ -227,24 +255,28 @@ var Police = (function () {
       if (!roadblocks[i].active || roadblocks[i].hp <= 0) roadblocks.splice(i, 1);
     }
 
-    // BUSTED: on foot, grabbed by a cop
-    if (!player.inCar && player.hp > 0) {
+    // BUSTED: on foot, grabbed by a cop (each player has their own grab timer)
+    for (var pi = 0; pi < pls.length; pi++) {
+      var pl = pls[pi];
+      if (!pl) continue;
+      if (pl.inCar || pl.hp <= 0 || pl.frozen) { pl._bustT = 0; continue; }
       var grabbed = false;
       for (i = 0; i < cars.length; i++) {
         var k = cars[i];
-        if (!k.active || !k.isPolice || k.hp <= 0) continue;
-        if (U.dist2(k.x, k.y, player.x, player.y) < 42 * 42) { grabbed = true; break; }
+        if (!k.active || !k.isPolice || k.hp <= 0 || k.driver === 'player') continue;
+        if (U.dist2(k.x, k.y, pl.x, pl.y) < 42 * 42) { grabbed = true; break; }
       }
-      if (grabbed) bustedT += dt; else bustedT = 0;
-      if (bustedT > 0.7 && !bustedFlag) {
+      pl._bustT = grabbed ? (pl._bustT || 0) + dt : 0;
+      if (pi === 0) bustedT = pl._bustT;
+      if (pl._bustT > 0.7 && !bustedFlag) {
         bustedFlag = true;
+        bustedWho = pl;
+        pl._bustT = 0;
         if (typeof AudioSys !== 'undefined') {
           if (AudioSys.busted) AudioSys.busted();
           if (AudioSys.setSiren) AudioSys.setSiren(0);
         }
       }
-    } else {
-      bustedT = 0;
     }
   };
 
@@ -252,20 +284,20 @@ var Police = (function () {
     rng = rngFn || U.makeRNG(CFG.SEED ^ 0x9e3779b9);
     heat = 0; stars = 0; time = 0;
     lastCrimeT = -999; lastSeenT = -999;
-    spawnT = 0; bustedT = 0; bustedFlag = false;
+    spawnT = 0; bustedT = 0; bustedFlag = false; bustedWho = null;
     roadblocks.length = 0;
   };
 
-  // Called on respawn: wipe heat and every cop car.
+  // Called on respawn: wipe heat and every cop car (a cruiser a player drives stays).
   api.reset = function () {
     heat = 0; stars = 0;
     lastCrimeT = -999; lastSeenT = -999;
-    bustedT = 0; bustedFlag = false;
+    bustedT = 0; bustedFlag = false; bustedWho = null;
     clearRoadblocks();
     var cars = Vehicles.list;
     for (var i = 0; i < cars.length; i++) {
       var c = cars[i];
-      if (c.active && c.isPolice) c.active = false;
+      if (c.active && c.isPolice && c.driver !== 'player') c.active = false;
     }
   };
 

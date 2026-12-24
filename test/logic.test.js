@@ -10,9 +10,9 @@ const ROOT = path.join(__dirname, '..');
 const JS = path.join(ROOT, 'js');
 const ORDER = [
   'config.js', 'util.js', 'world.js', 'camera.js', 'gfx.js', 'ground.js', 'gl.js',
-  'tex3d.js', 'city3d.js', 'models.js', 'shaders.js', 'render.js', 'input.js',
+  'tex3d.js', 'meshes.js', 'city3d.js', 'models.js', 'shaders.js', 'render.js', 'input.js',
   'audio.js', 'player.js', 'vehicles.js', 'npc.js', 'police.js',
-  'missions.js', 'hud.js', 'cheats.js', 'title.js', 'game.js'
+  'missions.js', 'net.js', 'hud.js', 'cheats.js', 'title.js', 'game.js'
 ];
 
 let passed = 0, failed = 0;
@@ -52,6 +52,7 @@ ok('index.html script order matches dependency order', () => {
 });
 
 const sandbox = {
+  atob,
   console,
   window: {},                 // audio.js feature-detects window.AudioContext
   navigator: {},              // input.js gamepad guard
@@ -174,14 +175,31 @@ ok('World: road graph is connected and nodes are walkable', () => {
     'all nodes reachable: ' + seen.size + '/' + nodes.length);
 });
 
-ok('World: beach, water and bridge exist where specified', () => {
-  const T = World.T;
-  assert(World.tileAt(10, 145) === T.SAND, 'sand strip');
-  assert(World.tileAt(10, 155) === T.WATER, 'water south');
-  // bridge column at kx=5 -> tiles x=70..71, crossing the water
-  assert(World.tileAt(70, 150) === T.BRIDGE, 'bridge west column');
-  assert(World.tileAt(71, 150) === T.BRIDGE, 'bridge east column');
-  assert(!World.isSolidTile(70, 150), 'bridge is drivable');
+ok('World: Bali - coast, bays, volcanoes, fields and the toll bridge', () => {
+  const T = World.T, px = (v) => (v + 0.5) * CFG.TILE;
+  assert(World.tileAt(3, 3) === T.WATER && World.tileAt(126, 145) === T.BRIDGE && World.tileAt(130, 145) === T.WATER, 'sea, bay, bridge');
+  assert(!World.isSolidTile(126, 145), 'bridge is drivable');
+  assert(World.tileAt(183, 57) === T.MOUNT && World.isSolidTile(183, 57), 'Agung is solid');
+  assert(World.mountainAt(px(183), px(57)) > 350 && World.mountainAt(px(112), px(127)) === 0, 'mountain heights');
+  assert(World.shoreDist(px(112), px(127)) > 100 && World.shoreDist(px(20), px(150)) < -200, 'shore distance sign');
+  const n = new Array(11).fill(0); for (const t of World.getTiles()) n[t]++;
+  assert(n[T.SAND] > 1000 && n[T.PADDY] > 2000 && n[T.BUILDING] > 500, 'beaches, rice, buildings: ' + n);
+  assert(World.getLots().filter((l) => l.kind === 'temple').length >= 5, 'temples');
+  assert(World.getDistrictName(px(112), px(127)) === 'KUTA', 'spawn is in Kuta');
+  assert(World.getDistrictName(px(126), px(145)) === 'BENOA TOLL ROAD', 'bridge name');
+  // every road stays on dry land, every border tile is open sea
+  for (const nd of World.getNodes()) assert(World.shoreDist(nd.x, nd.y) > 100, 'node on land');
+  for (let x = 0; x < CFG.WORLD_W; x++) assert(World.tileAt(x, 0) === T.WATER && World.tileAt(x, CFG.WORLD_H - 1) === T.WATER, 'sea border');
+});
+
+ok('World: temple walls are solid, the split gate is open', () => {
+  const T = CFG.TILE, D = World.TEMPLE;
+  for (const l of World.getLots().filter((q) => q.kind === 'temple')) {
+    const f = World.frontSide(l), cx = (l.x0 + l.x1) / 2 * T, cy = (l.y0 + l.y1) / 2 * T;
+    const side = [[cx, l.y1 * T - D.inset], [l.x1 * T - D.inset, cy], [cx, l.y0 * T + D.inset], [l.x0 * T + D.inset, cy]];
+    side.forEach((s, i) => assert(World.isSolidPx(s[0], s[1]) === (i !== f), 'side ' + i + ' front ' + f));
+    assert(Player.canWalk(side[f][0], side[f][1], CFG.PLAYER.RADIUS), 'the player fits through the gate');
+  }
 });
 
 ok('World: nearestWalkable escapes solids', () => {
@@ -554,13 +572,20 @@ ok('GLU: model matrix maps +X onto the car heading, Mesh winding faces outward',
   near(mesh.v[4], 1, 1e-9, 'top normal points up');
 });
 
+ok('Ground: every kind of street furniture is actually placed', () => {
+  const Ground = sandbox.Ground;
+  Ground.init();
+  const S = Ground.scenery;
+  for (const k of ['lamps', 'palms', 'trees', 'hydrants', 'bins', 'signals', 'umbrellas', 'penjors', 'temples']) assert(S[k].length > 0, 'no ' + k);
+});
+
 ok('Ground: heights - road below curb, beach slopes under the sea', () => {
   const Ground = sandbox.Ground;
   Ground.init();
   const T = CFG.TILE;
-  near(Ground.heightAt(1 * T + 16, 30 * T + 16), 0, 1e-9, 'road at 0');
-  assert(Ground.heightAt(5 * T, 5 * T) >= 0, 'land is not below the road');
-  assert(Ground.sandH(World.WATER_Y * T + 300) < Ground.WATER_LEVEL, 'sea bed under water');
+  near(Ground.heightAt(World.getNodes()[0].x, World.getNodes()[0].y), 0, 1e-9, 'road at 0');
+  assert(Ground.heightAt(183 * T, 57 * T) > 300, 'Agung rises above the plain');
+  assert(Ground.shoreH(-300) < Ground.WATER_LEVEL, 'sea bed under water');
   assert(Ground.scenery.lamps.length > 100, 'street lamps placed');
 });
 
@@ -569,7 +594,17 @@ ok('City3D: builds batched meshes for every building + ground chunks', () => {
   vm.runInContext("Tex3D.signUV = new Proxy({}, { get: function () { return [0, 0, 1, 0.0625, 4]; } });", sandbox);
   const res = sandbox.City3D.build();
   const names = Object.keys(res.batches);
-  assert(names.some((n) => n.indexOf('fac:') === 0), 'facade batches');
+  // buildings are assembled from the Blender kit
+  const M = vm.runInContext('MESHES', sandbox), kit = res.kit;
+  for (const n in kit) {
+    assert(M.kit[n] && M.kit[n].length === 2, 'kit part in meshes.js: ' + n);
+    assert(kit[n].length && kit[n].length % 12 === 0, n + ' instance layout');
+    kit[n].forEach((v) => finite(v, n));
+  }
+  const walls = Object.keys(kit).filter((n) => /^[hs][gu]/.test(n)).reduce((a, n) => a + kit[n].length / 12, 0);
+  const want = World.getLots().filter((l) => l.kind === 'building').reduce((a, l) => a + 2 * (l.x1 - l.x0 + l.y1 - l.y0) * Math.max(1, l.floors), 0);
+  assert(walls === want, 'one wall module per tile and floor: ' + walls + ' / ' + want);
+  assert(kit.bentar.length / 12 === 2 * World.getLots().filter((l) => l.kind === 'temple').length, 'two gate halves per temple');
   assert(res.batches.plain && res.batches.plain.n > 1000, 'props batch');
   let tris = 0;
   for (const n of names) { const b = res.batches[n]; assert(b.i.length % 3 === 0, n + ' indices'); tris += b.i.length / 3; }
@@ -588,10 +623,19 @@ ok('Models: every car type has wheels + lights, people pose into the buffer', ()
     assert(c.head.length === 2 && c.tail.length === 2, t + ' lights');
   }
   assert(Models.car('police').siren.length === 2, 'police light bar');
-  const d = new Models.Dyn(4000);
+  const d = new Models.Dyn(20000);
   Models.human(d, 0, 0, 0, 0, { phase: 1, run: 1, punch: 0.5, down: 0, moving: true }, Models.playerLook);
   assert(d.nv > 200 && d.ni % 3 === 0, 'human posed: ' + d.nv);
   for (let i = 0; i < d.nv * 12; i++) finite(d.v[i], 'vertex ' + i);
+  // random people at every level of detail: complete, finite, human-sized, feet on the ground
+  for (let k = 0; k < 60; k++) {
+    const e = new Models.Dyn(20000), look = Models.look({}, '#3f8f5a');
+    Models.human(e, 0, 0, 0, 0, { phase: 0, run: 0, punch: 0, down: 0, moving: 0, lod: k % 3 }, look);
+    let lo = 1e9, hi = -1e9;
+    for (let i = 0; i < e.nv; i++) { const y = e.v[i * 12 + 1]; finite(y, 'y'); lo = Math.min(lo, y); hi = Math.max(hi, y); }
+    assert(lo > -0.6 && lo < 0.8 && hi > 15 && hi < 20.5, 'person height ' + lo.toFixed(2) + '..' + hi.toFixed(2));
+    for (let i = 0; i < e.ni; i++) assert(e.i[i] < e.nv, 'index in range');
+  }
 });
 
 ok('Camera: third-person follow stays behind the car and out of buildings', () => {
@@ -662,7 +706,357 @@ ok('No ES module syntax anywhere (file:// safe)', () => {
   }
 });
 
+/* ---------------- multiplayer: split screen ---------------- */
+
+const Game = sandbox.Game, Net = sandbox.Net, Models = sandbox.Models;
+
+ok('Input: split-screen pads split the keyboard (P1 WASD, P2 arrows)', () => {
+  const sb3 = {
+    console,
+    window: { listeners: {}, addEventListener(t, f) { (this.listeners[t] = this.listeners[t] || []).push(f); } },
+    navigator: {}, U: sandbox.U, CFG: sandbox.CFG
+  };
+  vm.createContext(sb3);
+  vm.runInContext(fs.readFileSync(path.join(JS, 'input.js'), 'utf8'), sb3, { filename: 'input.js' });
+  const I = sb3.Input;
+  I.init();
+  const fire = (type, code) => sb3.window.listeners[type].forEach((f) => f({ code: code, preventDefault() {} }));
+  const p1 = I.pad('p1'), p2 = I.pad('p2');
+  assert(I.pad('p1') === p1, 'pads are cached');
+  fire('keydown', 'KeyW');
+  near(p1.moveY(), -1, 1e-9, 'P1 W'); near(p2.moveY(), 0, 1e-9, 'P2 ignores W');
+  near(p1.throttle(), 1, 1e-9, 'P1 gas');
+  fire('keyup', 'KeyW');
+  fire('keydown', 'ArrowLeft');
+  near(p2.moveX(), -1, 1e-9, 'P2 left'); near(p1.moveX(), 0, 1e-9, 'P1 ignores arrows');
+  fire('keyup', 'ArrowLeft');
+  fire('keydown', 'ArrowDown');
+  near(p2.throttle(), -1, 1e-9, 'P2 brake');
+  fire('keyup', 'ArrowDown');
+  fire('keydown', 'ShiftRight');
+  assert(p2.sprint() && p2.handbrake() && !p1.sprint(), 'Right Shift = P2 sprint + handbrake');
+  fire('keyup', 'ShiftRight');
+  fire('keydown', 'Enter'); fire('keyup', 'Enter');
+  assert(p2.enter() && !p2.enter(), 'P2 Enter = car, edge-triggered');
+  fire('keydown', 'KeyE'); fire('keyup', 'KeyE');
+  assert(!p2.enter() && p1.enter(), 'E belongs to P1');
+  fire('keydown', 'Slash'); fire('keyup', 'Slash');
+  assert(p2.punch(), 'P2 / punches');
+  I.setSuppressed(true);
+  fire('keydown', 'KeyD');
+  near(p1.moveX(), 0, 1e-9, 'suppressed pad is neutral');
+  near(I.pad('all').moveX(), 0, 1e-9, 'suppressed classic pad is neutral');
+  I.setSuppressed(false);
+  near(p1.moveX(), 1, 1e-9, 'back after suppress');
+  near(I.pad('all').moveX(), 1, 1e-9, 'classic pad still reads WASD');
+  I.releaseAll();                                   // chat box opened while D was held
+  near(p1.moveX(), 0, 1e-9, 'releaseAll lets go of held keys');
+  fire('keyup', 'KeyD');
+});
+
+ok('Camera: independent instances + any-view helpers', () => {
+  const c2 = Camera.create();
+  assert(c2 !== Camera && typeof c2.update === 'function', 'second camera');
+  const sp = World.getSpawn();
+  Camera.snapTo(sp.x, sp.y);
+  c2.snapTo(sp.x + 3000, sp.y + 2000);
+  assert(Math.abs(Camera.getX() - sp.x) < 1 && Math.abs(c2.getX() - sp.x - 3000) < 1, 'own targets');
+  Camera.setViews([Camera, c2]);
+  assert(Camera.anyInRect(sp.x + 3000, sp.y + 2000, 0), 'second view rect counts');
+  assert(!Camera.anyInRect(sp.x - 3000, sp.y - 3000, 0), 'far point in no view');
+  c2.addShake(5); Camera.shakeAt(5, sp.x, sp.y);
+  Camera.setViews([]);
+  const q = Camera.projectPoint(Camera.at[0], Camera.at[2], Camera.at[1]);
+  assert(q && isFinite(q[0]) && isFinite(q[1]) && q[2] > 0, 'look-at point projects in front');
+});
+
+ok('Player: second player is independent and cannot take the first one\'s car', () => {
+  const sp = World.getSpawn();
+  Vehicles.init();
+  const P2 = Player.create(1);
+  assert(P2 !== Player && P2.p !== Player.p, 'separate state');
+  Player.reset(sp.x, sp.y); P2.reset(sp.x + 30, sp.y);
+  P2.damage(30);
+  near(Player.getHp(), CFG.PLAYER.MAXHP, 1e-9, 'P1 unhurt'); near(P2.getHp(), CFG.PLAYER.MAXHP - 30, 1e-9, 'P2 hurt');
+  const car = Vehicles.spawnCar('sedan', sp.x, sp.y, 0, {});
+  Player.tryEnterExit({ player: Player.p });
+  assert(Player.p.inCar === car && car.owner === Player, 'P1 drives, owns the car');
+  P2.p.x = car.x; P2.p.y = car.y;
+  P2.tryEnterExit({ player: P2.p });
+  assert(P2.p.inCar !== car, 'P2 cannot climb into P1\'s car');
+  // in a car, the player's map position follows the car (missions + police use it)
+  car.x += 200;
+  Player.update(1 / 60, { player: Player.p });
+  near(Player.p.x, car.x, 1e-9, 'position follows the car');
+  Player.tryEnterExit({ player: Player.p });
+  assert(!car.owner && car.driver === null, 'exit clears the owner');
+  if (P2.p.inCar) P2.tryEnterExit({ player: P2.p });
+  Vehicles.destroyCar(car);
+});
+
+ok('Game: split screen sets up two players, two views, shared crew', () => {
+  Game._setup('split');
+  const L = Game.locals();
+  assert(L.length === 2 && L[0] === Player, 'two local players, P1 first');
+  assert(Game.G.players.length === 2 && Game.G.players[1] === L[1].p, 'G.players');
+  assert(L[0].pad.name === 'p1' && L[1].pad.name === 'p2', 'each has a pad');
+  assert(L[1].cam && L[1].cam !== Camera, 'P2 has its own camera');
+  assert(Camera.views.length === 2, 'both cameras registered as views');
+  assert(L[1].p.look && L[1].p.look.shirt, 'P2 has a distinct look');
+  Game._teardown();
+  assert(Game.locals().length === 1 && Camera.views.length === 0, 'teardown back to one player');
+});
+
+ok('Game: split-screen punches and run-overs hurt the other player', () => {
+  const sp = World.getSpawn();
+  Vehicles.init();
+  NPC.init(U.makeRNG(CFG.SEED ^ 0x9e37), Player.p);
+  Police.init(); Missions.init();
+  Game._setup('split');
+  const [A, B] = Game.locals();
+  A.reset(sp.x, sp.y); B.reset(sp.x + 20, sp.y);
+  A.p.angle = 0;                                            // facing B (east)
+  const hit = Game.punchPlayers(A, A.p.x, A.p.y, 0, CFG.PLAYER.PUNCH_RANGE);
+  assert(hit, 'punch connects');
+  near(B.getHp(), CFG.PLAYER.MAXHP - CFG.MP.PUNCH_DAMAGE, 1e-9, 'P2 took punch damage');
+  assert(B.p.lastHit && B.p.lastHit.by === A, 'hit credited to P1');
+  assert(!Game.punchPlayers(A, A.p.x, A.p.y, Math.PI, CFG.PLAYER.PUNCH_RANGE), 'facing away misses');
+  // P1 drives into P2 at speed
+  const car = Vehicles.spawnCar('sports', B.p.x - 30, B.p.y, 0, {});
+  car.driver = 'player'; car.owner = A; A.p.inCar = car;
+  car.vx = 300; car.speed = 300; car.throttle = 1;
+  B.p.x = car.x + 4; B.p.y = car.y;
+  const hp0 = B.getHp();
+  Game._step(1 / 60);
+  assert(B.getHp() < hp0, 'run over: damage');
+  assert(B.p.downT > 0, 'run over: knocked flat');
+  // finish P2 off: per-player WASTED sequence, then respawn at the hospital
+  B.damage(1000);
+  Game._step(1 / 60);
+  assert(B.seq && B.seq.kind === 'wasted', 'P2 wasted');
+  assert(!A.seq, 'P1 keeps playing');
+  for (let i = 0; i < 200; i++) Game._step(1 / 60);
+  assert(!B.seq && B.isAlive(), 'P2 respawned');
+  A.p.inCar = null; car.driver = null; car.owner = null;
+  Game._teardown();
+});
+
+ok('Police + Missions: either split-screen player counts', () => {
+  const sp = World.getSpawn();
+  Vehicles.init(); Police.init(); Missions.init();
+  const A = Player, B = Player.create(1);
+  A.reset(sp.x, sp.y); B.reset(sp.x + 2000, sp.y + 600);
+  const G = { player: A.p, players: [A.p, B.p] };
+  // a cop next to P2 busts P2, not P1
+  Police.addHeat(CFG.WANTED.STAR_THRESH[1] + 0.1);
+  const cop = Police.spawnChaser(B.p.x + 10, B.p.y, 0);
+  for (let i = 0; i < 60; i++) Police.update(1 / 60, G);
+  assert(Police.isBusted(), 'someone busted');
+  assert(Police.takeBusted() === B.p, 'P2 is the one busted');
+  assert(!Police.isBusted(), 'flag consumed');
+  cop.active = false; Police.reset();
+  // P2 can start the first job
+  const s0 = Missions.getStarts()[0];
+  B.p.x = s0.x; B.p.y = s0.y;
+  Missions.update(0.7, G);
+  assert(Missions.getState() === 'active', 'P2 started the mission');
+  Missions.init();
+});
+
+/* ---------------- multiplayer: online client ---------------- */
+
+ok('Net: remote players interpolate, their cars become proxies', () => {
+  let T = 1000;
+  const oldNow = sandbox.performance.now;
+  sandbox.performance.now = () => T;
+  try {
+    const sp = World.getSpawn();
+    Vehicles.init(); Net.resetWorld();
+    Net._fakeOnline(1, 'Me');
+    assert(Net.isOnline(), 'online');
+    Net._recv({ t: 'join', id: 2, name: 'Rex', color: '#ffc857' });
+    assert(Net.list.length === 1 && Net.list[0].name === 'Rex', 'remote added');
+    assert(Net.list[0].look && Net.list[0].look.shirt, 'remote has a look');
+    const st = (x) => ({ x: x, y: sp.y, a: 0, hp: 100, f: 1, pc: 0 });
+    Net._recv({ t: 'snap', tod: 0.5, ps: [[2, st(sp.x)]] });
+    T += 50;
+    Net._recv({ t: 'snap', tod: 0.5, ps: [[2, st(sp.x + 100)]] });
+    T += 95;                                                  // render time (T - 120 ms) = halfway between them
+    Net.preStep(1 / 60, Player.p);
+    const R = Net.list[0];
+    assert(R.seen && Math.abs(R.x - (sp.x + 50)) < 1, 'interpolated between updates: ' + (R.x - sp.x));
+    near(Net.tod(), 0.5, 0.01, 'server time of day');
+    // they get into parked car #0: it is the same car here
+    const parked = Vehicles.findParked(0);
+    assert(parked, 'parked car 0 exists');
+    const cs = { k: 'p0', ty: parked.type, co: parked.color, x: parked.x + 10, y: parked.y, a: 0, vx: 50, vy: 0, sp: 50, st: 0, th: 1, hb: 0, hp: 80, mh: 80 };
+    T += 50; Net._recv({ t: 'snap', ps: [[2, Object.assign(st(parked.x), { c: cs })]] });
+    T += 50; Net._recv({ t: 'snap', ps: [[2, Object.assign(st(parked.x), { c: Object.assign({}, cs, { x: parked.x + 20 }) })]] });
+    T += 200;
+    Net.preStep(1 / 60, Player.p);
+    assert(R.inCar === parked && parked.remote && parked.driver === 'remote', 'parked car taken over as proxy');
+    // proxies skip physics: the position is exactly what the network says
+    const x0 = parked.x;
+    Vehicles.update(1 / 60, { player: Player.p });
+    near(parked.x, x0, 0.01, 'no local physics on a proxy');   // passing traffic may nudge it by ~1e-6
+    // a fresh car of theirs spawns a proxy
+    T += 50; Net._recv({ t: 'snap', ps: [[2, Object.assign(st(sp.x), { c: Object.assign({}, cs, { k: '2:77', x: sp.x, y: sp.y }) })]] });
+    T += 200;
+    Net.preStep(1 / 60, Player.p);
+    assert(R.inCar && R.inCar !== parked && R.inCar.remote, 'new proxy for an unknown car');
+    assert(!parked.remote && parked.driver === null, 'previous car released as parked');
+    const proxy = R.inCar;
+    // they get out: the car stays, as a normal parked car
+    T += 50; Net._recv({ t: 'snap', ps: [[2, st(sp.x + 40)]] });
+    T += 200;
+    Net.preStep(1 / 60, Player.p);
+    assert(!R.inCar && proxy.active && !proxy.remote, 'abandoned car stays');
+    // a hit on us is queued for the game
+    Net._recv({ t: 'hit', from: 2, dmg: 14, kx: 1, ky: 0, k: 'punch' });
+    const hits = Net.takeHits();
+    assert(hits.length === 1 && hits[0].dmg === 14, 'hit queued');
+    Net._recv({ t: 'kill', killer: 2, victim: 1, k: 'car' });
+    assert(Net.getFeed()[0].text.indexOf('Rex') === 0, 'kill feed names the killer');
+    Net._recv({ t: 'leave', id: 2 });
+    assert(Net.list.length === 0, 'remote removed on leave');
+  } finally {
+    Net._fakeOffline();
+    sandbox.performance.now = oldNow;
+  }
+});
+
+ok('Title: server address normalisation', () => {
+  const n = sandbox.Title.normServer;
+  assert(n('192.168.1.5:8080') === 'ws://192.168.1.5:8080/ws', n('192.168.1.5:8080'));
+  assert(n('http://host:9000') === 'ws://host:9000/ws', 'http -> ws');
+  assert(n('https://game.example') === 'wss://game.example/ws', 'https -> wss');
+  assert(n('ws://h:1/custom') === 'ws://h:1/custom', 'explicit path kept');
+});
+
+/* ---------------- multiplayer: server (real sockets) ---------------- */
+
+const asyncTests = [];
+function okAsync(name, fn) { asyncTests.push([name, fn]); }
+
+function wsOpen(url) {
+  return new Promise((resolve, reject) => {
+    const w = new WebSocket(url);
+    w.inbox = [];
+    w.waiters = [];
+    w.onmessage = (e) => {
+      const m = JSON.parse(e.data);
+      w.inbox.push(m);
+      w.waiters = w.waiters.filter((f) => !f(m));
+    };
+    w.onopen = () => resolve(w);
+    w.onerror = () => reject(new Error('ws error ' + url));
+  });
+}
+// resolves with the first message (already received or next) matching pred
+function wsWait(w, pred, ms) {
+  return new Promise((resolve, reject) => {
+    const hit = w.inbox.find(pred);
+    if (hit) { w.inbox.splice(w.inbox.indexOf(hit), 1); resolve(hit); return; }
+    const t = setTimeout(() => reject(new Error('timeout waiting for message')), ms || 2000);
+    w.waiters.push((m) => {
+      if (!pred(m)) return false;
+      clearTimeout(t); w.inbox.splice(w.inbox.indexOf(m), 1); resolve(m); return true;
+    });
+  });
+}
+function httpGet(port, p) {
+  return new Promise((resolve, reject) => {
+    require('http').get({ host: '127.0.0.1', port: port, path: p }, (res) => {
+      let body = '';
+      res.on('data', (d) => { body += d; });
+      res.on('end', () => resolve({ status: res.statusCode, type: res.headers['content-type'], body: body }));
+    }).on('error', reject);
+  });
+}
+
+okAsync('Server: serves the game, nothing else', async (port) => {
+  const home = await httpGet(port, '/');
+  assert(home.status === 200 && /text\/html/.test(home.type) && home.body.indexOf('NEON COAST CITY') >= 0, 'index.html');
+  assert((await httpGet(port, '/js/net.js')).status === 200, 'js served');
+  assert((await httpGet(port, '/style.css')).status === 200, 'css served');
+  for (const bad of ['/.git/config', '/server/server.js', '/js/../.git/HEAD', '/%2e%2e/%2e%2e/etc/passwd', '/README.md', '/test/logic.test.js']) {
+    assert((await httpGet(port, bad)).status === 404, 'refused ' + bad);
+  }
+});
+
+okAsync('Server: rooms relay state, hits, deaths, chat and scores', async (port) => {
+  const url = 'ws://127.0.0.1:' + port + '/ws';
+  const a = await wsOpen(url), b = await wsOpen(url);
+  try {
+    a.send(JSON.stringify({ t: 'hello', v: CFG.MP.PROTO, name: 'Alice', room: 'Test-1' }));
+    const wa = await wsWait(a, (m) => m.t === 'welcome');
+    assert(wa.room === 'test-1' && wa.name === 'Alice' && wa.players.length === 0, 'Alice welcomed');
+    b.send(JSON.stringify({ t: 'hello', v: CFG.MP.PROTO, name: 'Alice', room: 'test-1' }));
+    const wb = await wsWait(b, (m) => m.t === 'welcome');
+    assert(wb.name === 'Alice 2', 'duplicate name made unique: ' + wb.name);
+    assert(wb.players.length === 1 && wb.players[0].id === wa.id, 'Bob sees Alice');
+    assert(wb.color !== wa.color, 'distinct colours');
+    const j = await wsWait(a, (m) => m.t === 'join');
+    assert(j.id === wb.id, 'Alice told about Bob');
+    // state -> snapshot (sanitised)
+    a.send(JSON.stringify({ t: 's', s: { x: 100, y: 200, a: 1, hp: 90, f: 1, pc: 0, evil: '<script>',
+      c: { k: 'p3', ty: 'tank', co: 'red', x: 100, y: 200, a: 1, vx: 1e9, vy: 0, sp: 10, st: 0, th: 1, hb: 0, hp: 50, mh: 80 } } }));
+    const snap = await wsWait(b, (m) => m.t === 'snap' && m.ps.length === 1);
+    const s = snap.ps[0][1];
+    assert(snap.ps[0][0] === wa.id && s.x === 100 && s.hp === 90, 'state relayed');
+    assert(s.evil === undefined && s.c.ty === 'sedan' && s.c.co === '#9aa7b5' && s.c.vx === 2000, 'state sanitised');
+    assert(typeof snap.tod === 'number' && snap.tod >= 0 && snap.tod < 1, 'time of day');
+    // hit relayed to the target only
+    a.send(JSON.stringify({ t: 'hit', to: wb.id, dmg: 500, kx: 5, ky: 0, k: 'car' }));
+    const h = await wsWait(b, (m) => m.t === 'hit');
+    assert(h.from === wa.id && h.dmg === 100 && h.k === 'car', 'hit relayed + clamped');
+    // death -> kill feed + scores
+    b.send(JSON.stringify({ t: 'died', by: wa.id, k: 'car' }));
+    const k = await wsWait(a, (m) => m.t === 'kill');
+    assert(k.killer === wa.id && k.victim === wb.id, 'kill broadcast');
+    const sc = await wsWait(a, (m) => m.t === 'scores' && m.list.some((r) => r.k === 1));
+    const ra = sc.list.find((r) => r.id === wa.id), rb = sc.list.find((r) => r.id === wb.id);
+    assert(ra.k === 1 && rb.d === 1, 'score kept');
+    // chat (control characters stripped)
+    b.send(JSON.stringify({ t: 'chat', text: 'hi\u0007 there' }));
+    const c = await wsWait(a, (m) => m.t === 'chat');
+    assert(c.text === 'hi there' && c.name === 'Alice 2', 'chat broadcast');
+    // ping
+    a.send(JSON.stringify({ t: 'ping', c: 42, p: 12 }));
+    const pong = await wsWait(a, (m) => m.t === 'pong');
+    assert(pong.c === 42, 'pong echoes');
+    // leave
+    b.close();
+    const lv = await wsWait(a, (m) => m.t === 'leave');
+    assert(lv.id === wb.id, 'leave broadcast');
+  } finally { a.close(); b.close(); }
+});
+
+okAsync('Server: refuses a different protocol version', async (port) => {
+  const w = await wsOpen('ws://127.0.0.1:' + port + '/ws');
+  w.send(JSON.stringify({ t: 'hello', v: 999, name: 'Old' }));
+  const e = await wsWait(w, (m) => m.t === 'error');
+  assert(/version/i.test(e.msg), 'version error');
+  w.close();
+});
+
 /* ---------------- summary ---------------- */
 
-console.log('\n' + passed + ' passed, ' + failed + ' failed');
-process.exit(failed ? 1 : 0);
+(async () => {
+  if (typeof WebSocket === 'function') {
+    process.env.NCC_QUIET = '1';
+    const server = await new Promise((resolve) => {
+      const s = require(path.join(ROOT, 'server', 'server.js')).start({ port: 0, host: '127.0.0.1', onListening: () => resolve(s) });
+    });
+    const port = server.address().port;
+    for (const [name, fn] of asyncTests) {
+      try { await fn(port); passed++; console.log('PASS  ' + name); }
+      catch (e) { failed++; console.log('FAIL  ' + name + '\n      ' + (e && e.stack ? e.stack.split('\n').slice(0, 3).join('\n      ') : e)); }
+    }
+    server.closeAll();
+  } else {
+    console.log('SKIP  server tests (this Node has no global WebSocket; Node 22+ does)');
+  }
+  console.log('\n' + passed + ' passed, ' + failed + ' failed');
+  process.exit(failed ? 1 : 0);
+})();

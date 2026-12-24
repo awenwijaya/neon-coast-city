@@ -2,7 +2,8 @@
 /* NEON COAST CITY - procedural 3D models. Global Models.
    Cars: lofted low-poly bodies per type (compact, sedan, sports, police,
    box truck) built facing +X with +Z to the right, wheels separate so they
-   can steer and spin. People: jointed box figures posed every frame into a
+   can steer and spin. People: bodies, clothes and hair modelled in Blender
+   (js/meshes.js, made by tools/blender), skinned on the CPU every frame into a
    dynamic vertex buffer (walk / run cycles, punch, knocked down).
 
    Car material ids: 1 paint (uniform colour x vertex colour), 2 glass,
@@ -231,76 +232,6 @@ var Models = (function () {
     I[this.ni++] = base; I[this.ni++] = base + 2; I[this.ni++] = base + 3;
   };
 
-  var TRIG = {};
-  function trig(seg) {
-    var t = TRIG[seg];
-    if (!t) {
-      t = TRIG[seg] = { c: new Float32Array(seg), s: new Float32Array(seg) };
-      for (var j = 0; j < seg; j++) { var a = j / seg * Math.PI * 2; t.c[j] = Math.cos(a); t.s[j] = Math.sin(a); }
-    }
-    return t;
-  }
-
-  // Smooth surface of revolution around the local Y axis of matrix m.
-  // R is a flat list of rings [y, rx, rz, cx, cz]: half-size along X / Z and
-  // centre offset. A ring of radius 0 closes that end. Normals come from the
-  // profile slope, so limbs, heads and torsos shade smoothly. sx / sz scale
-  // the ring sizes (body build). Rings may run up or down the Y axis.
-  Dyn.prototype.lathe = function (m, R, seg, col, mat, sx, sz) {
-    var nr = R.length / 5;
-    if (this.nv + nr * seg > this.max || this.ni + (nr - 1) * seg * 6 > this.maxI) return;
-    sx = sx || 1; sz = sz || 1;
-    var T = trig(seg), v = this.v, I = this.i, base = this.nv;
-    var dir = R[(nr - 1) * 5] >= R[0] ? 1 : -1;
-    var m0 = m[0], m1 = m[1], m2 = m[2], m4 = m[4], m5 = m[5], m6 = m[6];
-    var m8 = m[8], m9 = m[9], m10 = m[10], m12 = m[12], m13 = m[13], m14 = m[14];
-    var cr = col[0], cg = col[1], cb = col[2];
-    var i, j;
-    for (i = 0; i < nr; i++) {
-      var o = i * 5, y = R[o], rx = R[o + 1] * sx, rz = R[o + 2] * sz, cx = R[o + 3] * sx, cz = R[o + 4] * sz;
-      var a = i > 0 ? o - 5 : o, b = i < nr - 1 ? o + 5 : o;
-      var dy = R[b] - R[a], drx = 0, drz = 0, dcx = 0, dcz = 0;
-      if (dy > 1e-6 || dy < -1e-6) {
-        drx = (R[b + 1] - R[a + 1]) * sx / dy; drz = (R[b + 2] - R[a + 2]) * sz / dy;
-        dcx = (R[b + 3] - R[a + 3]) * sx / dy; dcz = (R[b + 4] - R[a + 4]) * sz / dy;
-      }
-      var pole = rx < 1e-4 && rz < 1e-4, pn = (i === 0 ? -1 : 1) * dir;
-      for (j = 0; j < seg; j++) {
-        var c = T.c[j], s = T.s[j];
-        var px = cx + rx * c, pz = cz + rz * s, nx, ny, nz;
-        if (pole) { nx = 0; ny = pn; nz = 0; }
-        else {
-          var ax = drx * c + dcx, az = drz * s + dcz;
-          nx = rz * c; ny = -az * rx * s - ax * rz * c; nz = rx * s;
-        }
-        var wx = m0 * nx + m4 * ny + m8 * nz, wy = m1 * nx + m5 * ny + m9 * nz, wz = m2 * nx + m6 * ny + m10 * nz;
-        var il = 1 / (Math.sqrt(wx * wx + wy * wy + wz * wz) || 1);
-        var k = this.nv * 12;
-        v[k] = m0 * px + m4 * y + m8 * pz + m12;
-        v[k + 1] = m1 * px + m5 * y + m9 * pz + m13;
-        v[k + 2] = m2 * px + m6 * y + m10 * pz + m14;
-        v[k + 3] = wx * il; v[k + 4] = wy * il; v[k + 5] = wz * il;
-        v[k + 6] = 0; v[k + 7] = 0;
-        v[k + 8] = cr; v[k + 9] = cg; v[k + 10] = cb; v[k + 11] = mat;
-        this.nv++;
-      }
-    }
-    for (i = 0; i < nr - 1; i++) {
-      var r0 = base + i * seg, r1 = r0 + seg;
-      for (j = 0; j < seg; j++) {
-        var j1 = j + 1 === seg ? 0 : j + 1;
-        var p00 = r0 + j, p01 = r0 + j1, p10 = r1 + j, p11 = r1 + j1;
-        if (dir > 0) {
-          I[this.ni++] = p00; I[this.ni++] = p10; I[this.ni++] = p11;
-          I[this.ni++] = p00; I[this.ni++] = p11; I[this.ni++] = p01;
-        } else {
-          I[this.ni++] = p00; I[this.ni++] = p11; I[this.ni++] = p10;
-          I[this.ni++] = p00; I[this.ni++] = p01; I[this.ni++] = p11;
-        }
-      }
-    }
-  };
-
   // 4x4 helpers on scratch matrices
   var S = [];
   for (var si = 0; si < 16; si++) S.push(GLU.m4());
@@ -311,114 +242,153 @@ var Models = (function () {
     return GLU.mul(out, parent, l);
   }
 
-  /* Body profiles (units of 10 cm, rings [y, rx, rz, cx, cz]).
-     Local axes: +X forward, +Y up, +Z to the body's right. */
-  function P() { return new Float32Array(Array.prototype.slice.call(arguments)); }
-  var PR = {
-    pelvisM: P(-1.1, 0, 0, 0, 0, -0.95, 0.72, 1.24, 0, 0, -0.4, 1.0, 1.66, -0.04, 0, 0.4, 0.99, 1.6, 0, 0,
-               1.2, 0.95, 1.46, 0.03, 0, 1.45, 0.9, 1.4, 0.03, 0),
-    pelvisF: P(-1.1, 0, 0, 0, 0, -0.95, 0.74, 1.3, 0, 0, -0.4, 1.04, 1.8, -0.06, 0, 0.4, 0.98, 1.66, 0, 0,
-               1.2, 0.86, 1.32, 0.03, 0, 1.45, 0.82, 1.26, 0.03, 0),
-    torsoM: P(-0.62, 1.0, 1.56, 0.02, 0, -0.5, 1.09, 1.66, 0.02, 0, 0.4, 1.01, 1.54, 0.03, 0, 1.5, 1.07, 1.6, 0.08, 0,
-              2.5, 1.14, 1.72, 0.1, 0, 3.4, 1.06, 1.86, 0.05, 0, 3.9, 0.92, 1.8, 0, 0, 4.22, 0.72, 1.42, -0.03, 0,
-              4.45, 0.52, 0.82, -0.02, 0, 4.58, 0.42, 0.55, 0, 0, 4.64, 0, 0, 0, 0),
-    torsoF: P(-0.62, 0.96, 1.52, 0.02, 0, -0.5, 1.03, 1.62, 0.02, 0, 0.4, 0.9, 1.36, 0.03, 0, 1.4, 0.93, 1.34, 0.06, 0,
-              2.25, 1.16, 1.48, 0.17, 0, 2.85, 1.14, 1.54, 0.15, 0, 3.45, 0.96, 1.66, 0.04, 0, 3.9, 0.84, 1.62, 0, 0,
-              4.2, 0.66, 1.28, -0.03, 0, 4.42, 0.48, 0.76, -0.02, 0, 4.56, 0.4, 0.52, 0, 0, 4.62, 0, 0, 0, 0),
-    neck: P(-0.3, 0.46, 0.48, 0, 0, 0.5, 0.43, 0.45, 0.04, 0, 1.05, 0.42, 0.44, 0.08, 0),
-    head: P(-0.2, 0, 0, 0.3, 0, -0.06, 0.48, 0.45, 0.3, 0, 0.28, 0.8, 0.66, 0.2, 0, 0.72, 0.96, 0.78, 0.1, 0,
-            1.16, 1.02, 0.83, 0.05, 0, 1.56, 1.02, 0.85, 0, 0, 1.92, 0.86, 0.73, -0.04, 0, 2.16, 0.52, 0.46, -0.07, 0,
-            2.26, 0, 0, -0.08, 0),
-    hairCap: P(-0.12, 1.06, 0.9, 0, 0, 0.2, 1.1, 0.92, 0, 0, 0.55, 1.0, 0.85, -0.02, 0, 0.8, 0.76, 0.66, -0.04, 0,
-               0.96, 0.38, 0.34, -0.05, 0, 1.0, 0, 0, -0.05, 0),
-    hairLong: P(1.9, 0.5, 0.82, -0.45, 0, 1.2, 0.56, 0.93, -0.62, 0, 0.2, 0.44, 0.91, -0.72, 0, -0.7, 0.3, 0.82, -0.7, 0,
-                -0.92, 0, 0, -0.68, 0),
-    bun: P(1.72, 0, 0, -0.8, 0, 1.92, 0.34, 0.34, -0.86, 0, 2.18, 0.3, 0.3, -0.86, 0, 2.34, 0, 0, -0.82, 0),
-    brim: P(-0.03, 0, 0, 0.35, 0, 0, 0.62, 0.72, 0.35, 0, 0.05, 0.62, 0.72, 0.35, 0, 0.08, 0, 0, 0.35, 0),
-    eye: P(-0.08, 0, 0, 0, 0, 0, 0.1, 0.14, 0, 0, 0.08, 0, 0, 0, 0),
-    iris: P(-0.05, 0, 0, 0, 0, 0, 0.05, 0.065, 0, 0, 0.05, 0, 0, 0, 0),
-    brow: P(-0.04, 0, 0, 0, 0, 0, 0.07, 0.19, 0, 0, 0.04, 0, 0, 0, 0),
-    nose: P(0.72, 0, 0, 1.05, 0, 0.8, 0.17, 0.13, 1.06, 0, 1.0, 0.12, 0.09, 1.02, 0, 1.16, 0.07, 0.07, 1.0, 0,
-            1.2, 0, 0, 0.99, 0),
-    mouth: P(-0.04, 0, 0, 0, 0, 0, 0.06, 0.22, 0, 0, 0.04, 0, 0, 0, 0),
-    ear: P(-0.2, 0, 0, 0, 0, 0, 0.2, 0.1, 0, 0, 0.25, 0, 0, -0.02, 0),
-    lens: P(-0.13, 0, 0, 0, 0, -0.1, 0.06, 0.19, 0, 0, 0.08, 0.06, 0.2, 0, 0, 0.12, 0, 0, 0, 0),
-    bridge: P(-0.03, 0, 0, 0, 0, 0, 0.03, 0.12, 0, 0, 0.03, 0, 0, 0, 0),
-    upperArm: P(0.3, 0, 0, 0, 0, 0.22, 0.3, 0.32, 0, 0, 0.0, 0.5, 0.5, 0, 0, -0.8, 0.5, 0.48, 0.02, 0,
-                -2.0, 0.45, 0.43, 0, 0, -2.95, 0.4, 0.4, 0, 0, -3.15, 0, 0, 0, 0),
-    sleeve: P(0.36, 0, 0, 0, 0, 0.28, 0.34, 0.36, 0, 0, 0.02, 0.55, 0.55, 0, 0, -0.9, 0.57, 0.55, 0.02, 0,
-              -1.5, 0.57, 0.55, 0.02, 0, -1.55, 0.47, 0.45, 0.02, 0),
-    longSleeve: P(0.36, 0, 0, 0, 0, 0.28, 0.34, 0.36, 0, 0, 0.02, 0.55, 0.55, 0, 0, -1.0, 0.56, 0.54, 0.02, 0,
-                  -2.2, 0.51, 0.49, 0, 0, -3.0, 0.46, 0.46, 0, 0, -3.2, 0, 0, 0, 0),
-    forearm: P(0.3, 0, 0, 0, 0, 0.15, 0.38, 0.38, 0, 0, -0.4, 0.42, 0.41, 0.02, 0, -1.5, 0.36, 0.33, 0, 0,
-               -2.5, 0.27, 0.26, 0, 0, -2.7, 0, 0, 0, 0),
-    forearmSleeve: P(0.35, 0, 0, 0, 0, 0.2, 0.46, 0.46, 0, 0, -0.4, 0.5, 0.49, 0.02, 0, -1.5, 0.44, 0.42, 0, 0,
-                     -2.25, 0.38, 0.37, 0, 0, -2.3, 0.3, 0.29, 0, 0),
-    hand: P(0.1, 0, 0, 0, 0, 0, 0.26, 0.17, 0, 0, -0.4, 0.4, 0.17, 0.03, 0, -0.9, 0.37, 0.15, 0.04, 0,
-            -1.25, 0.22, 0.12, 0.05, 0, -1.4, 0, 0, 0.05, 0),
-    fist: P(0.1, 0, 0, 0, 0, 0, 0.3, 0.24, 0, 0, -0.35, 0.38, 0.3, 0.03, 0, -0.75, 0.32, 0.27, 0.04, 0,
-            -0.85, 0, 0, 0.04, 0),
-    thighPants: P(0.6, 0.7, 0.7, 0, 0, 0, 0.9, 0.88, 0.05, 0, -1.6, 0.86, 0.83, 0.08, 0, -3.2, 0.7, 0.67, 0.05, 0,
-                  -4.35, 0.62, 0.61, 0.02, 0),
-    shinPants: P(0.25, 0.62, 0.61, 0.02, 0, -1.4, 0.63, 0.6, 0, 0, -3.4, 0.58, 0.56, 0, 0, -4.1, 0.57, 0.56, 0.02, 0),
-    thighSkin: P(0.6, 0.68, 0.68, 0, 0, 0, 0.86, 0.84, 0.05, 0, -1.6, 0.78, 0.75, 0.08, 0, -3.2, 0.6, 0.58, 0.05, 0,
-                 -4.35, 0.5, 0.5, 0.02, 0),
-    shinSkin: P(0.2, 0.5, 0.5, 0, 0, -0.5, 0.54, 0.51, -0.05, 0, -1.5, 0.59, 0.52, -0.12, 0, -2.8, 0.42, 0.4, -0.04, 0,
-                -4.0, 0.33, 0.33, 0, 0, -4.25, 0, 0, 0, 0),
-    shorts: P(0.6, 0.74, 0.74, 0, 0, 0, 0.96, 0.94, 0.05, 0, -1.2, 0.93, 0.9, 0.07, 0, -2.2, 0.9, 0.86, 0.08, 0,
-              -2.26, 0.8, 0.78, 0.08, 0),
-    skirt: P(1.45, 0.88, 1.3, 0.03, 0, 0.6, 1.0, 1.62, 0, 0, -0.5, 1.22, 1.86, -0.02, 0, -2.4, 1.5, 2.08, -0.02, 0,
-             -2.5, 1.42, 2.0, -0.02, 0),
-    // shoes run along +Y of a frame turned to point forward; +X of that frame points down
-    shoe: P(-0.88, 0, 0, 0.3, 0, -0.78, 0.42, 0.4, 0.32, 0, -0.35, 0.58, 0.5, 0.22, 0, 0.55, 0.55, 0.52, 0.25, 0,
-            1.45, 0.42, 0.55, 0.38, 0, 2.1, 0.3, 0.46, 0.46, 0, 2.38, 0, 0, 0.5, 0),
-    sole: P(-0.92, 0, 0, 0.68, 0, -0.84, 0.12, 0.42, 0.68, 0, 0.5, 0.12, 0.56, 0.68, 0, 1.6, 0.12, 0.58, 0.68, 0,
-            2.3, 0.1, 0.45, 0.7, 0, 2.46, 0, 0, 0.7, 0)
+  /* ---- Blender meshes ----
+     Pieces are stored in a rest pose (arms down, legs straight) in game units,
+     x forward, y up, z to the right, with up to three bones per vertex. */
+  var PPL = null, NB = 20, BN = {}, INV = 1 / 1500;
+  var SEX = null;
+  function loadPeople() {
+    var P = MESHES.people, bin = GLU.bin();
+    PPL = { m: [{}, {}, {}], f: [{}, {}, {}] };
+    P.bones.forEach(function (b, i) { BN[b] = i; });
+    NB = P.bones.length;
+    for (var sx in PPL) for (var l = 0; l < 3; l++) for (var n in P.mesh[sx][l]) {
+      var r = P.mesh[sx][l][n];
+      PPL[sx][l][n] = {
+        n: r[0], ni: r[1], one: r[2],
+        p: new Int16Array(bin, r[3], r[0] * 3), q: new Int8Array(bin, r[4], r[0] * 3),
+        s: new Uint8Array(bin, r[5], r[0] * 2), b: new Uint8Array(bin, r[6], r[0] * 3),
+        w: new Uint8Array(bin, r[7], r[0] * 3), i: new Uint16Array(bin, r[8], r[1])
+      };
+    }
+    SEX = P.rest;
+  }
+
+  // bone matrices of the current person, 12 floats each (3 columns + translation)
+  var BM = new Float32Array(24 * 12);
+  api.boneMatrices = BM;                 // read by tools/unreal/export.js
+  function setBone(i, j, r, wd) {        // joint matrix * translate(-rest joint)
+    var o = i * 12, x = -r[0], y = -r[1], z = -r[2] * wd;
+    BM[o] = j[0]; BM[o + 1] = j[1]; BM[o + 2] = j[2];
+    BM[o + 3] = j[4]; BM[o + 4] = j[5]; BM[o + 5] = j[6];
+    BM[o + 6] = j[8]; BM[o + 7] = j[9]; BM[o + 8] = j[10];
+    BM[o + 9] = j[0] * x + j[4] * y + j[8] * z + j[12];
+    BM[o + 10] = j[1] * x + j[5] * y + j[9] * z + j[13];
+    BM[o + 11] = j[2] * x + j[6] * y + j[10] * z + j[14];
+  }
+
+  // material per colour slot: skin, lips, hair, eye white, iris, dark, shirt, pants, shoes, sole, hat, trim
+  var SLOT_MAT = [21, 21, 24, 23, 23, 23, 22, 22, 22, 22, 22, 22];
+
+  // Skins one piece into the buffer. zs widens the build.
+  Dyn.prototype.skin = function (g, pal, zs) {
+    if (this.nv + g.n > this.max || this.ni + g.ni > this.maxI) return;
+    var v = this.v, I = this.i, base = this.nv, o = base * 12;
+    var P = g.p, Q = g.q, S = g.s, B = g.b, W = g.w, M = BM, ks = INV * zs;
+    for (var i = 0, a = 0; i < g.n; i++, a += 3, o += 12) {
+      var x = P[a] * INV, y = P[a + 1] * INV, z = P[a + 2] * ks, nx = Q[a], ny = Q[a + 1], nz = Q[a + 2];
+      var k = B[a] * 12, m0, m1, m2, m3, m4, m5, m6, m7, m8, m9, m10, m11;
+      if (i < g.one) {
+        m0 = M[k]; m1 = M[k + 1]; m2 = M[k + 2]; m3 = M[k + 3]; m4 = M[k + 4]; m5 = M[k + 5];
+        m6 = M[k + 6]; m7 = M[k + 7]; m8 = M[k + 8]; m9 = M[k + 9]; m10 = M[k + 10]; m11 = M[k + 11];
+      } else {
+        var u = W[a] / 255, k1 = B[a + 1] * 12, u1 = W[a + 1] / 255, k2 = B[a + 2] * 12, u2 = W[a + 2] / 255;
+        m0 = M[k] * u + M[k1] * u1 + M[k2] * u2; m1 = M[k + 1] * u + M[k1 + 1] * u1 + M[k2 + 1] * u2;
+        m2 = M[k + 2] * u + M[k1 + 2] * u1 + M[k2 + 2] * u2; m3 = M[k + 3] * u + M[k1 + 3] * u1 + M[k2 + 3] * u2;
+        m4 = M[k + 4] * u + M[k1 + 4] * u1 + M[k2 + 4] * u2; m5 = M[k + 5] * u + M[k1 + 5] * u1 + M[k2 + 5] * u2;
+        m6 = M[k + 6] * u + M[k1 + 6] * u1 + M[k2 + 6] * u2; m7 = M[k + 7] * u + M[k1 + 7] * u1 + M[k2 + 7] * u2;
+        m8 = M[k + 8] * u + M[k1 + 8] * u1 + M[k2 + 8] * u2; m9 = M[k + 9] * u + M[k1 + 9] * u1 + M[k2 + 9] * u2;
+        m10 = M[k + 10] * u + M[k1 + 10] * u1 + M[k2 + 10] * u2; m11 = M[k + 11] * u + M[k1 + 11] * u1 + M[k2 + 11] * u2;
+      }
+      v[o] = m0 * x + m3 * y + m6 * z + m9; v[o + 1] = m1 * x + m4 * y + m7 * z + m10; v[o + 2] = m2 * x + m5 * y + m8 * z + m11;
+      var wx = m0 * nx + m3 * ny + m6 * nz, wy = m1 * nx + m4 * ny + m7 * nz, wz = m2 * nx + m5 * ny + m8 * nz;
+      var il = 1 / (Math.sqrt(wx * wx + wy * wy + wz * wz) || 1);
+      v[o + 3] = wx * il; v[o + 4] = wy * il; v[o + 5] = wz * il;
+      var sl = S[i * 2], sh = S[i * 2 + 1] * 0.0047059, c = pal[sl];      // 1.2 / 255
+      v[o + 6] = 0; v[o + 7] = 0; v[o + 8] = c[0] * sh; v[o + 9] = c[1] * sh; v[o + 10] = c[2] * sh; v[o + 11] = SLOT_MAT[sl];
+    }
+    for (var j = 0, J = g.i, t = this.ni; j < g.ni; j++) I[t + j] = J[j] + base;
+    this.nv += g.n; this.ni += g.ni;
   };
 
-  // segment counts per level of detail: torso, head, limbs, hands, feet, face bits
-  var LOD = [
-    { t: 14, h: 14, l: 10, hd: 7, f: 9, x: 6, face: true, sole: true },
-    { t: 9, h: 9, l: 6, hd: 5, f: 6, x: 0, face: false, sole: false },
-    { t: 6, h: 6, l: 4, hd: 0, f: 4, x: 0, face: false, sole: false }
-  ];
+  // The list of pieces a look wears, near to far.
+  function wardrobe(k) {
+    var w = ['head', 'eyes', 'brows', 'foreArm'];
+    if (k.sleeves === 2) w.push('shirtLong');
+    else { w.push('upperArm', k.sleeves ? 'tee' : 'tank'); if (!k.sleeves) w.push('chestSkin'); }
+    w.push(['pants', 'shorts', 'skirt', 'sarong'][k.bottom]);
+    if (k.bottom === 1 || k.bottom === 2) w.push('leg');
+    if (k.sandals) w.push('foot', 'sandals'); else w.push('shoes');
+    var H = ['hairShort', 'hairCurly', 'hairLong', 'hairBun', null, 'hairBob', 'hairBuzz'][k.hairStyle];
+    if (k.hat && (H === 'hairShort' || H === 'hairCurly')) H = 'hairBuzz';
+    if (H) w.push(H);
+    if (k.hat) w.push(k.hat === 2 ? 'udeng' : 'cap');
+    if (k.shades) w.push('shades');
+    return w;
+  }
+  var HEADW = { head: 1, eyes: 1, brows: 1, hairShort: 1, hairCurly: 1, hairLong: 1, hairBun: 1, hairBob: 1, hairBuzz: 1, cap: 1, udeng: 1, shades: 1 };
 
-  var SKIN = ['#f3d4bb', '#e7b994', '#d39a72', '#b9784f', '#8f5a3a', '#6a4430', '#f6dcc4', '#c58a63'];
-  var HAIR = ['#16110e', '#2b1d15', '#4a3122', '#6b4a2b', '#a7783f', '#d2b06a', '#7d7d7d', '#e6e0d4', '#5a2a1a'];
+  var SKIN = ['#dcae8c', '#d3a07a', '#c98e66', '#b9784f', '#a4683f', '#8f5a3a', '#6f4830', '#e2b898'];
+  // hair colours; the fair ones only go with fair skin
+  var HAIR = ['#16110e', '#1d1612', '#2b1d15', '#3a261a', '#4a3122', '#5a2a1a', '#8a8684', '#8a6238', '#b08d52'];
+  function hairFor(skin, r) { return C(HAIR[Math.floor(r() * (skin[0] > 0.8 ? HAIR.length : 5))]); }
   var PANTS = ['#2d3a4f', '#1e1e22', '#c8b48a', '#4b5d73', '#f2f2ee', '#3d4a3a', '#6b4f3a', '#24324a', '#8a9aa8', '#5b2e3b'];
+  var SARONG = ['#5b4636', '#7a2f35', '#2f4a63', '#c9a24a', '#3d5a45', '#6a3f63'], KEBAYA = ['#f2f2ee', '#f4e3b5', '#e9b9c4', '#b9d8d0', '#ffffff'];
   var SHOES = ['#f2f2f2', '#1c1c1c', '#7a5a3a', '#2f3e5a', '#d94f4f', '#e8e2d0'];
   var IRIS = ['#3b2616', '#2a1a10', '#4a6b8a', '#4f6b3a', '#6b4a2b'];
   var HATS = ['#1c1c1c', '#c62f3a', '#1f4f8f', '#f2f2ee', '#2f6b4a', '#e8b04a'];
 
-  var SHADE = C('#0e0f12');
+  var SHADE = C('#0e0f12'), WHITE = C('#e4dfd8'), SOLE = C('#ece9e2');
   function pick(a, r) { return a[Math.floor(r() * a.length)]; }
-  function tone(c, f) { return [c[0] * f, c[1] * f, c[2] * f]; }
 
+  // hairStyle 0 short, 1 curly, 2 long, 3 bun, 4 bald, 5 bob, 6 buzz cut
+  // sleeves 0 tank top, 1 T-shirt, 2 long; bottom 0 pants, 1 shorts, 2 skirt, 3 sarong; hat 1 cap, 2 udeng
   api.look = function (p, shirt) {
     if (p._look) return p._look;
-    var r = Math.random, fem = r() < 0.45;
-    var skin = C(pick(SKIN, r));
-    var hairStyle = fem ? (r() < 0.6 ? 2 : (r() < 0.5 ? 3 : 0)) : (r() < 0.12 ? 4 : (r() < 0.2 ? 5 : 0));
-    var bottom = fem ? (r() < 0.3 ? 2 : (r() < 0.45 ? 1 : 0)) : (r() < 0.35 ? 1 : 0);   // 0 pants 1 shorts 2 skirt
+    var r = Math.random, fem = r() < 0.48, h = r();
+    var skin = C(pick(SKIN, r)), local = r() < 0.2;                // some are dressed for the temple
+    var hairStyle = fem ? (h < 0.4 ? 2 : (h < 0.65 ? 3 : (h < 0.9 ? 5 : 1))) : (h < 0.5 ? 0 : (h < 0.72 ? 6 : (h < 0.92 ? 1 : 4)));
+    var bottom = local ? 3 : (fem ? (r() < 0.32 ? 2 : (r() < 0.45 ? 1 : 0)) : (r() < 0.4 ? 1 : 0));
     p._look = {
-      fem: fem, skin: skin, lips: [skin[0] * 0.78, skin[1] * 0.55, skin[2] * 0.52],
-      hair: C(pick(HAIR, r)), hairStyle: hairStyle,
-      iris: C(pick(IRIS, r)), white: C('#e9e4dc', 0.85),
-      pants: C(pick(PANTS, r)), shoes: C(pick(SHOES, r)), sole: C('#f0eee8'),
-      shirt: C(shirt || '#888888'), sleeves: fem && r() < 0.3 ? 0 : (r() < 0.22 ? 2 : 1),   // 0 tank, 1 tee, 2 long
-      bottom: bottom, hat: !fem && r() < 0.16, hatCol: C(pick(HATS, r)), shades: r() < 0.18,
-      wide: fem ? 0.92 + r() * 0.1 : 0.96 + r() * 0.14, tall: fem ? 0.93 + r() * 0.08 : 0.97 + r() * 0.09,
+      fem: fem, skin: skin, lips: lipsOf(skin, fem),
+      hair: hairFor(skin, r), hairStyle: hairStyle, iris: C(pick(IRIS, r)),
+      pants: C(pick(local ? SARONG : PANTS, r)), shoes: C(pick(SHOES, r)),
+      shirt: C(local ? pick(KEBAYA, r) : (shirt || '#888888')), sleeves: local ? 2 : (r() < (fem ? 0.3 : 0.14) ? 0 : (r() < 0.22 ? 2 : 1)),
+      bottom: bottom, sandals: local || (bottom && r() < 0.6), hat: fem ? 0 : (local ? 2 : (r() < 0.18 ? 1 : 0)),
+      hatCol: C(local ? pick(['#f2f2ee', '#c9a24a', '#8c2f39'], r) : pick(HATS, r)), shades: !local && r() < 0.18,
+      wide: fem ? 0.93 + r() * 0.1 : 0.9 + r() * 0.12, tall: fem ? 0.93 + r() * 0.06 : 0.97 + r() * 0.08,
       ph: r() * 6.283
     };
     return p._look;
   };
+  function lipsOf(s, fem) { return fem ? [s[0] * 0.84, s[1] * 0.5, s[2] * 0.52] : [s[0] * 0.84, s[1] * 0.66, s[2] * 0.62]; }
+  // A player character for multiplayer: the protagonist's build with a shirt
+  // in the player's colour and skin / hair / pants picked from a seed string,
+  // so every client draws the same person for the same name.
+  api.playerVariant = function (seed, shirt) {
+    var h = 2166136261;
+    var str = String(seed || '');
+    for (var i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 16777619); }
+    var r = U.makeRNG(h >>> 0), base = api.playerLook;
+    var skin = C(pick(SKIN, r));
+    var lk = {};
+    for (var k in base) lk[k] = base[k];
+    lk.skin = skin; lk.lips = lipsOf(skin, false); lk._w = lk._pal = null;
+    lk.hair = hairFor(skin, r); lk.pants = C(pick(PANTS, r)); lk.shoes = C(pick(SHOES, r));
+    lk.iris = C(pick(IRIS, r));
+    lk.hairStyle = [0, 1, 6][Math.floor(r() * 3)];
+    lk.hat = r() < 0.3 ? 1 : 0; lk.hatCol = C(pick(HATS, r)); lk.shades = r() < 0.3;
+    lk.shirt = C(shirt || '#1fa3a8');
+    lk.wide = 0.92 + r() * 0.1; lk.tall = 0.98 + r() * 0.07;
+    return lk;
+  };
   api.playerLook = (function () {
     var skin = C('#c98e66');
     return {
-      fem: false, skin: skin, lips: [skin[0] * 0.78, skin[1] * 0.55, skin[2] * 0.52],
-      hair: C('#16110e'), hairStyle: 0, iris: C('#2a1a10'), white: C('#e9e4dc', 0.85),
-      pants: C('#c8b48a'), shoes: C('#f2f2f2'), sole: C('#f0eee8'), shirt: C('#1fa3a8'), sleeves: 1, bottom: 0,
-      hat: false, hatCol: C('#1c1c1c'), shades: false, wide: 1.04, tall: 1.03, ph: 0
+      fem: false, skin: skin, lips: lipsOf(skin, false),
+      hair: C('#16110e'), hairStyle: 0, iris: C('#3b2616'),
+      pants: C('#c8b48a'), shoes: C('#f2f2f2'), shirt: C('#1fa3a8'), sleeves: 1, bottom: 0,
+      sandals: false, hat: 0, hatCol: C('#1c1c1c'), shades: false, wide: 0.95, tall: 1.03, ph: 0
     };
   })();
 
@@ -488,8 +458,8 @@ var Models = (function () {
   }
 
   api.human = function (dyn, x, y, z, heading, pose, look) {
-    var L = LOD[pose.lod || 0];
-    var s = look.tall, wd = look.wide, fem = look.fem;
+    if (!PPL) loadPeople();
+    var s = look.tall, wd = look.wide, fem = look.fem, sx = fem ? 'f' : 'm', R = SEX[sx];
     var down = pose.down || 0, punch = pose.punch || 0;
     var mv = pose.moving === true ? 1 : (+pose.moving || 0);
     if (down) mv = 0;
@@ -503,107 +473,60 @@ var Models = (function () {
     GLU.model(root, x, y + down * 1.2 + bob * (1 - down), z, heading, -down * Math.PI / 2, 0, s);
 
     // legs: ankle path -> 2-bone IK (feet stay planted during stance)
-    var hipZ = 0.8 * wd;
+    var hipZ = R.thighR[2] * wd;
     for (var side = -1; side <= 1; side += 2) {
-      var u = side > 0 ? uR : uR + 0.5; u -= Math.floor(u);
+      var u = side > 0 ? uR : uR + 0.5, sd = side > 0 ? 'R' : 'L'; u -= Math.floor(u);
       legPath(u, cyc, r, sp, ds);
       var fp = GT.p * mv;
       solveLeg(GT.x * mv, ANKLE_Y + GT.y * mv - HIP_Y - bob);
       var hipA = IK.hip, kneeA = IK.knee;
       var hip = joint(S[1], root, 0, HIP_Y, side * hipZ, hipA, -side * 0.025, 0);
       var kn = joint(S[2], hip, 0, -THIGH, 0, -kneeA, 0, 0);
-      if (look.bottom === 0) {
-        dyn.lathe(hip, PR.thighPants, L.l, look.pants, 0, 1, wd);
-        dyn.lathe(kn, PR.shinPants, L.l, look.pants, 0);
-      } else {
-        dyn.lathe(hip, PR.thighSkin, L.l, look.skin, 0, 1, wd);
-        if (look.bottom === 1) dyn.lathe(hip, PR.shorts, L.l, look.pants, 0, 1, wd);
-        dyn.lathe(kn, PR.shinSkin, L.l, look.skin, 0);
-      }
-      var foot = joint(S[3], kn, 0, -SHIN, 0, -Math.PI / 2 + fp - hipA + kneeA, 0, 0);
-      dyn.lathe(foot, PR.shoe, L.f, look.shoes, 0);
-      if (L.sole) dyn.lathe(foot, PR.sole, L.f, look.sole, 0);
+      var foot = joint(S[3], kn, 0, -SHIN, 0, fp - hipA + kneeA, 0, 0);
+      setBone(BN['thigh' + sd], hip, R['thigh' + sd], wd);
+      setBone(BN['shin' + sd], kn, R['shin' + sd], wd);
+      setBone(BN['foot' + sd], foot, R['foot' + sd], wd);
     }
 
     // pelvis + torso (counter-twisting while walking, twisting into a punch)
     var hipYaw = -legF * lerp(0.1, 0.11, r), gaitChest = legF * lerp(0.22, 0.26, r);
     var hips = joint(S[4], root, 0, HIP_Y, 0, -lean * 0.45, 0, hipYaw);
-    dyn.lathe(hips, fem ? PR.pelvisF : PR.pelvisM, L.t, look.pants, 0, 1, wd);
-    if (look.bottom === 2) dyn.lathe(hips, PR.skirt, L.t, look.pants, 0, 1, wd);
-    var chest = joint(S[5], hips, 0, 1.2, 0, -lean * 0.55, 0, gaitChest - punch * 0.4);
-    dyn.lathe(chest, fem ? PR.torsoF : PR.torsoM, L.t, look.shirt, 0, 1, wd);
-
+    setBone(BN.hips, hips, R.hips, wd);
+    var chest = joint(S[5], hips, 0, R.chest[1] - R.hips[1], 0, -lean * 0.55, 0, gaitChest - punch * 0.4);
+    setBone(BN.chest, chest, R.chest, wd);
     // neck + head (the head keeps looking ahead)
-    var neck = joint(S[6], chest, 0.02, 4.4, 0, lean * 0.35, 0, 0);
-    dyn.lathe(neck, PR.neck, L.l, look.skin, 0);
-    var head = joint(S[7], neck, 0.06, 0.86, 0, lean * 0.45, 0, -(hipYaw + gaitChest) * 0.85 + punch * 0.3);
-    dyn.lathe(head, PR.head, L.h, look.skin, 0);
-    if (L.face) {
-      var fx = S[12];
-      for (var e = -1; e <= 1; e += 2) {
-        if (!look.shades) {
-          joint(fx, head, 0.93, 1.12, e * 0.34, 0, 0, 0);
-          dyn.lathe(fx, PR.eye, L.x, look.white, 0);
-          joint(fx, head, 1.0, 1.12, e * 0.34, 0, 0, 0);
-          dyn.lathe(fx, PR.iris, L.x, look.iris, 0);
-        }
-        joint(fx, head, 0.97, 1.33, e * 0.34, 0, e * 0.12, 0);
-        dyn.lathe(fx, PR.brow, L.x, look.hair, 0);
-        joint(fx, head, -0.02, 1.05, e * 0.8, 0, 0, 0);
-        dyn.lathe(fx, PR.ear, L.x, look.skin, 0);
-      }
-      dyn.lathe(head, PR.nose, L.x, look.skin, 0);
-      joint(fx, head, 0.98, 0.5, 0, 0, 0, 0);
-      dyn.lathe(fx, PR.mouth, L.x, look.lips, 0);
-      if (look.shades) {
-        for (var gs = -1; gs <= 1; gs += 2) {
-          joint(fx, head, 1.0, 1.14, gs * 0.34, 0, 0, gs * 0.32);     // turned to follow the face
-          dyn.lathe(fx, PR.lens, L.x + 2, SHADE, 0);
-        }
-        joint(fx, head, 1.07, 1.17, 0, 0, 0, 0);
-        dyn.lathe(fx, PR.bridge, 4, SHADE, 0);
-      }
-    }
-    // hair / cap: a cap-shaped shell tilted back so the hairline sits high at the front
-    var hs = look.hairStyle, hairM = S[8];
-    if (look.hat) {
-      joint(hairM, head, -0.12, 1.46, 0, 0.38, 0, 0);
-      dyn.lathe(hairM, PR.hairCap, L.h, look.hatCol, 0, 1.06, 1.06);
-      joint(hairM, head, 0.72, 2.0, 0, 0.1, 0, 0);
-      dyn.lathe(hairM, PR.brim, L.h, look.hatCol, 0);
-    } else if (hs !== 4) {
-      var big = hs === 5 ? 1.16 : 1;
-      joint(hairM, head, -0.12, 1.42 + (big - 1) * 0.6, 0, 0.38, 0, 0);
-      dyn.lathe(hairM, PR.hairCap, L.h, look.hair, 0, big, big);
-      if (hs === 2) dyn.lathe(head, PR.hairLong, L.t, look.hair, 0);
-      if (hs === 3) dyn.lathe(head, PR.bun, L.l, look.hair, 0);
-    }
+    var neck = joint(S[6], chest, R.neck[0] - R.chest[0], R.neck[1] - R.chest[1], 0, lean * 0.35, 0, 0);
+    setBone(BN.neck, neck, R.neck, wd);
+    var head = joint(S[7], neck, R.head[0] - R.neck[0], R.head[1] - R.neck[1], 0, lean * 0.45, 0, -(hipYaw + gaitChest) * 0.85 + punch * 0.3);
+    setBone(BN.head, head, R.head, wd);
 
     // arms
-    var shZ = (fem ? 1.66 : 1.86) * wd, splay = fem ? 0.1 : 0.07;
+    var splay = fem ? 0.17 : 0.13;
     for (var a = -1; a <= 1; a += 2) {
-      var isPunch = a > 0 && punch > 0, guard = a < 0 && punch > 0;
+      var q = a > 0 ? 'R' : 'L', A = R['arm' + q], isPunch = a > 0 && punch > 0, guard = a < 0 && punch > 0;
       // arms swing against the legs; runners bend the elbows ~90 deg and pump across the body
       var fwdA = -a * legF, amp = lerp(0.32, 0.62 + 0.2 * sp, r);
       var swingA = lerp(0, 0.12, r) * mv + amp * fwdA * (fwdA < 0 ? lerp(0.9, 0.7, r) : 1);
-      var elbowA = lerp(0.12, lerp(0.2 + 0.2 * Math.max(0, fwdA), 1.45 + 0.3 * fwdA + 0.15 * sp, r), mv);
+      var elbowA = lerp(0.16, lerp(0.2 + 0.2 * Math.max(0, fwdA), 1.45 + 0.3 * fwdA + 0.15 * sp, r), mv);
       var shR = isPunch ? 1.5 * punch : (guard ? 0.5 : swingA);
       var shX = isPunch ? a * 0.18 * punch : -a * splay + a * 0.22 * r * Math.max(0, fwdA);
-      var sh = joint(S[9], chest, 0, 3.68, a * shZ, shR, shX, 0);
+      var sh = joint(S[9], chest, A[0] - R.chest[0], A[1] - R.chest[1], A[2] * wd, shR, shX, 0);
       var elR = isPunch ? 0.08 : (guard ? 1.7 : elbowA);
-      var el = joint(S[10], sh, 0, -2.95, 0, elR, 0, 0);
-      dyn.lathe(sh, PR.upperArm, L.l, look.sleeves === 2 ? look.shirt : look.skin, 0);
-      if (look.sleeves === 1) dyn.lathe(sh, PR.sleeve, L.l, look.shirt, 0);
-      if (look.sleeves === 2) {
-        dyn.lathe(sh, PR.longSleeve, L.l, look.shirt, 0);
-        dyn.lathe(el, PR.forearmSleeve, L.l, look.shirt, 0);
-      }
-      dyn.lathe(el, PR.forearm, L.l, look.skin, 0);
-      if (L.hd) {
-        var wr = joint(S[11], el, 0, -2.55, 0, isPunch ? 0 : 0.1 + 0.1 * r * mv, 0, 0);
-        dyn.lathe(wr, isPunch || guard || r * mv > 0.45 ? PR.fist : PR.hand, L.hd, look.skin, 0);
-      }
+      var el = joint(S[10], sh, 0, -2.95, 0, elR, a * splay * 0.75, 0);
+      var wr = joint(S[11], el, 0, -2.55, 0, isPunch ? 0 : 0.06 + 0.1 * r * mv, 0, 0);
+      setBone(BN['arm' + q], sh, A, wd); setBone(BN['fore' + q], el, R['fore' + q], wd); setBone(BN['hand' + q], wr, R['hand' + q], wd);
+      // fingers: loosely curled at rest, a fist when running or punching
+      var fist = isPunch || guard ? 1 : sstep((r * mv - 0.2) / 0.5), H = R['hand' + q], F = R['fing' + q], G = R['tips' + q];
+      var f1 = joint(S[12], wr, F[0] - H[0], F[1] - H[1], (F[2] - H[2]) * wd, 0, a * lerp(0.22, 1.35, fist), 0);
+      var f2 = joint(S[13], f1, G[0] - F[0], G[1] - F[1], (G[2] - F[2]) * wd, 0, a * lerp(0.3, 1.5, fist), 0);
+      setBone(BN['fing' + q], f1, F, wd); setBone(BN['tips' + q], f2, G, wd);
     }
+
+    var W = look._w || (look._w = wardrobe(look));
+    var pal = look._pal || (look._pal = [look.skin, look.lips, look.hair, WHITE, look.iris, SHADE, look.shirt, look.pants, look.shoes, SOLE, look.hatCol,
+                                         [look.pants[0] * 0.45, look.pants[1] * 0.4, look.pants[2] * 0.38]]);
+    var set = PPL[sx][pose.lod || 0], hw = 1 + (wd - 1) * 0.4;
+    for (var i = 0; i < W.length; i++) { var g = set[W[i]]; if (g) dyn.skin(g, pal, HEADW[W[i]] ? hw : wd); }
   };
 
   return api;

@@ -313,6 +313,42 @@ var GLU = (function () {
     gl.enableVertexAttribArray(4); gl.vertexAttribPointer(4, 1, gl.FLOAT, false, S, 44);
   };
 
+  // The binary part of js/meshes.js as one ArrayBuffer (decoded once).
+  var binBuf = null;
+  api.bin = function () {
+    if (binBuf) return binBuf;
+    var t = atob(MESHES.bin), u = new Uint8Array(t.length);
+    for (var i = 0; i < t.length; i++) u[i] = t.charCodeAt(i);
+    MESHES.bin = null;
+    return (binBuf = u.buffer);
+  };
+
+  // Uploads a mesh of the building kit for instanced drawing. Instance layout
+  // (12 floats): x y z scale | cos sin pitch length | r g b seed.
+  api.KSTRIDE = 12;
+  api.uploadKit = function (gl, r) {
+    var bin = api.bin(), n = r[0], vao = gl.createVertexArray();
+    gl.bindVertexArray(vao);
+    function buf(data, loc, size, type, norm, stride, off) {
+      if (data) { gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW); }
+      gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, size, type, norm, stride, off);
+    }
+    buf(new Int16Array(bin, r[2], n * 3), 0, 3, gl.SHORT, false, 6, 0);
+    buf(new Int8Array(bin, r[3], n * 3), 1, 3, gl.BYTE, true, 3, 0);
+    buf(new Uint8Array(bin, r[4], n * 6), 2, 2, gl.UNSIGNED_BYTE, true, 6, 0);
+    buf(null, 3, 3, gl.UNSIGNED_BYTE, true, 6, 2);
+    buf(null, 4, 1, gl.UNSIGNED_BYTE, false, 6, 5);
+    var ib = gl.createBuffer(), S = api.KSTRIDE * 4;
+    gl.bindBuffer(gl.ARRAY_BUFFER, ib);
+    for (var k = 0; k < 3; k++) { gl.enableVertexAttribArray(5 + k); gl.vertexAttribPointer(5 + k, 4, gl.FLOAT, false, S, k * 16); gl.vertexAttribDivisor(5 + k, 1); }
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gl.createBuffer());
+    gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint16Array(bin, r[5], r[1]), gl.STATIC_DRAW);
+    gl.bindVertexArray(null);
+    var P = new Int16Array(bin, r[2], n * 3), rad = 0;
+    for (var i = 0; i < n * 3; i += 3) rad = Math.max(rad, P[i] * P[i] + P[i + 1] * P[i + 1] + P[i + 2] * P[i + 2]);
+    return { vao: vao, count: r[1], ib: ib, rad: Math.sqrt(rad) / 300 };
+  };
+
   // Hex '#rrggbb' -> [r,g,b] in 0..1 (cached).
   var colCache = {};
   api.col = function (hex, f) {

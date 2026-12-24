@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/images/banner.jpg" alt="Neon Coast City: the title screen over the Bay Bridge at blue hour" width="100%">
+  <img src="docs/images/banner-bali.jpg" alt="Neon Coast City: the title screen with Mount Agung at sunrise" width="100%">
 </p>
 
 <h3 align="center">An open-world crime sandbox in full 3D, written in vanilla JavaScript and hand-written WebGL2.</h3>
@@ -9,7 +9,7 @@
   <img alt="WebGL2" src="https://img.shields.io/badge/renderer-WebGL2-990000?style=flat-square&logo=webgl&logoColor=white">
   <img alt="No dependencies" src="https://img.shields.io/badge/dependencies-0-ff4f8b?style=flat-square">
   <img alt="No build step" src="https://img.shields.io/badge/build%20step-none-b44cff?style=flat-square">
-  <img alt="Tests" src="https://img.shields.io/badge/tests-82%20passing-29e6ff?style=flat-square">
+  <img alt="Tests" src="https://img.shields.io/badge/tests-99%20passing-29e6ff?style=flat-square">
 </p>
 
 <p align="center">
@@ -25,13 +25,13 @@
 
 **Neon Coast City** is a third-person open-city game with a modern neon-Miami
 look. You can steal cars, outrun the police and work through five missions
-across a coastal city of glass towers, art-deco hotels, palm-lined beaches and
-a bay bridge. The city cycles from sunrise to midnight.
+across a tropical island of beach towns, temples, rice fields and volcanoes,
+with a toll road over the bay. The city cycles from sunrise to midnight.
 
-There are no frameworks, libraries, build tools or asset files. Every
-building, car, person, texture and sound is **generated procedurally when the
-game starts**, from about 8,700 lines of plain JavaScript. Open `index.html`
-and play.
+There are no frameworks or libraries, and nothing to build. The people and the
+Balinese buildings are **modelled in Blender** and packed into one script,
+`js/meshes.js`; the island, cars, textures and sounds are generated when the
+game starts, all in plain JavaScript. Open `index.html` and play.
 
 > All names, characters and the city itself are original. The game was made
 > 100% with a local AI agent.
@@ -40,20 +40,20 @@ and play.
 
 <table>
   <tr>
-    <td width="50%"><img src="docs/images/on-foot-golden-hour.jpg" alt="On foot at golden hour, downtown crosswalk with HUD, radar and mission objective"></td>
-    <td width="50%"><img src="docs/images/sunset-beach.jpg" alt="A sports car on the beach at sunset with animated sea and the pier"></td>
+    <td width="50%"><img src="docs/images/bali-village.jpg" alt="A village road lined with bamboo penjor, a temple gate and a volcano behind"></td>
+    <td width="50%"><img src="docs/images/tanah-lot.jpg" alt="The Tanah Lot sea temple at sunset"></td>
   </tr>
   <tr>
-    <td align="center"><sub>Golden hour, on foot downtown</sub></td>
-    <td align="center"><sub>Sunset on the beach</sub></td>
+    <td align="center"><sub>A village road under the penjor</sub></td>
+    <td align="center"><sub>Tanah Lot at sunset</sub></td>
   </tr>
   <tr>
-    <td width="50%"><img src="docs/images/night-drive-downtown.jpg" alt="Driving a red sports car through downtown at night with lit windows and street lamps"></td>
-    <td width="50%"><img src="docs/images/police-chase.jpg" alt="A four-star police chase at night, the street lit red by police light bars"></td>
+    <td width="50%"><img src="docs/images/kuta-sunset.jpg" alt="Umbrellas on Kuta beach at sunset, planes on the runway behind"></td>
+    <td width="50%"><img src="docs/images/split-screen.jpg" alt="Two players on one screen in Kuta"></td>
   </tr>
   <tr>
-    <td align="center"><sub>Night drive through downtown</sub></td>
-    <td align="center"><sub>Four stars: the cops are coming</sub></td>
+    <td align="center"><sub>Kuta beach</sub></td>
+    <td align="center"><sub>Split screen</sub></td>
   </tr>
 </table>
 
@@ -61,10 +61,12 @@ and play.
 
 ## ✨ Features
 
-- 🌆 **A whole city, generated.** It is a 160×160-tile map built
-  deterministically from a fixed seed, with districts: Downtown towers, Ocean
-  Drive hotels, Palm Heights houses, the Port District, a park, a beach strip,
-  the ocean and the Bay Bridge.
+- 🌴 **The whole island of Bali, generated.** A stylised 224×204-tile map
+  built from code: the real outline of the coast, Kuta and Denpasar streets,
+  Ubud's rice fields, the airport runway in the sea, the Benoa toll road,
+  Mount Agung and Batur with its lake, Nusa Penida, and the sea temples of
+  Tanah Lot and Uluwatu. Villages have walled temples with split gates,
+  many-tiered meru and bamboo penjor along the road.
 - 🚗 **Arcade driving.** Cars accelerate, brake, reverse and drift with the
   handbrake. They take collision damage, smoke when hurt and blow up
   cartoonishly. There are five car types: compact, sedan, sports, box truck
@@ -79,11 +81,16 @@ and play.
   follow it, and windows, neon, street lamps and headlights switch on after
   dark.
 - 🎬 **A cinematic title screen.** The real simulation runs behind the menu
-  while a camera flies between shots: Ocean Drive at sunset, a drone over
-  downtown, the bay bridge at blue hour.
+  while a camera flies between shots: Kuta beach at sunset, Mount Agung at
+  sunrise, Denpasar by night, the Benoa toll road, Tanah Lot.
 - 🔊 **Procedural audio.** WebAudio synthesises the engine, siren, horn, radio
   and sound effects. Nothing is sampled.
 - 💾 **Saves.** Your cash and mission progress persist in `localStorage`.
+- 👥 **Multiplayer, two ways.** **Split screen** puts two players on one
+  screen (top and bottom halves) as a crew that shares cash, jobs and the
+  wanted level. **Online** puts up to 16 players in a room through a tiny
+  zero-dependency Node server, with name tags, radar arrows, chat, a kill
+  feed and a scoreboard. Punch your friends or run them over.
 
 ## 🚀 Quick start
 
@@ -107,6 +114,32 @@ python3 -m http.server 8000
 > **Tip:** browsers block audio until you interact with the page. Press
 > **Enter** on the title screen and the sound comes on.
 
+### 👥 Playing together
+
+**Split screen** needs nothing extra: pick **SPLIT SCREEN** on the title
+screen. Player one uses WASD and the mouse, player two the arrow keys (see
+[Controls](#-controls)). Gamepads work too: one pad goes to player two, two
+pads give each player their own.
+
+**Online** needs one computer to run the server. It needs Node 18 or newer,
+and nothing to install:
+
+```bash
+node server/server.js              # port 8080; or: --port 9000, PORT=9000
+```
+
+It prints the addresses to open, for example `http://192.168.1.5:8080`.
+Everyone opens that address in a browser, picks **ONLINE**, chooses a name
+and a room, and presses **CONNECT**. Players in the same room see each
+other. The server also serves the game, so friends don't need a copy.
+
+- Same Wi-Fi or LAN: use the LAN address the server prints.
+- Over the internet: forward the port on your router, or run the server on
+  a host. Behind HTTPS, the server address must start with `wss://`.
+- A link can pick the room: `http://host:8080/?room=friday`.
+- Opened from `file://`, the game still plays online: enter the server
+  address, e.g. `192.168.1.5:8080`, in the panel.
+
 ## 🎮 Controls
 
 Click the game once to capture the mouse. **Esc** or **P** releases it and
@@ -122,14 +155,31 @@ pauses.
 | **Space** | Handbrake / drift |
 | **V** / **Mouse wheel** | Camera distance (near / normal / far) |
 | **H** | Horn |
-| **M** | Toggle radar / full city map |
+| **M** | Toggle radar / full island map |
 | **P** / **Esc** | Pause (Esc again while paused quits to the title) |
 | **F** | FPS counter |
-| **T** / **`** | Cheat console |
+| **T** / **`** | Cheat console (not online) |
 
-🎮 **Gamepad** (optional): the left stick moves, the right stick moves the
-camera, **A** enters a car, **B** is the handbrake, **X** punches and **Y**
-honks.
+🎮 **Gamepad** (optional): the left stick moves and steers, the right stick
+moves the camera, **RT / LT** are gas and brake, **A** enters a car, **B** is
+the handbrake, **X** punches, **Y** honks, **RB** changes the camera and
+**Start** pauses.
+
+**Split screen**
+
+| | Player 1 (top) | Player 2 (bottom) |
+|---|---|---|
+| Move / drive | **W A S D** | **Arrows** |
+| Sprint / handbrake | **Left Shift** / **Space** | **Right Shift** |
+| Enter / exit a car | **E** | **Enter** |
+| Punch | **J**, **Q** or left click | **/**, **'** or **Numpad 0** |
+| Horn | **H** | **.** |
+| Camera distance | **V** / wheel | **,** |
+| Look around | Mouse | Right stick (gamepad) |
+
+**Online**: **Enter** opens the chat, and holding **Tab** shows the players
+and their scores. Pausing doesn't stop the city: you stay in it, so find a
+quiet corner first.
 
 ## 🎯 Missions
 
@@ -220,8 +270,8 @@ audio file in the game.**
 - Roofs carry HVAC units, cooling towers, solar panels, water tanks,
   helipads, rooftop pools and blinking aviation lights.
 - Streets get curbs, lamps, traffic signals, benches, hydrants, palms,
-  fountains, beach umbrellas and lifeguard huts. Hills spelling out
-  **NEON COAST** surround the city.
+  fountains, beach umbrellas and lifeguard huts. Volcanoes rise
+  from terraced slopes, with Java and Lombok on the horizon.
 - Lane markings, crosswalks, pavers, sand and grass are baked into
   near-camera ground textures, streamed in 256-unit chunks.
 - The **sea** has animated waves, Fresnel sky reflection, sun and moon
@@ -245,37 +295,72 @@ audio file in the game.**
 </details>
 
 <details>
-<summary><b>Project layout</b>: 23 classic scripts, no modules, no bundler</summary>
+<summary><b>Project layout</b>: 25 classic scripts, no modules, no bundler</summary>
 
 ```
-index.html          WebGL + HUD canvases, title screen, overlays; 23 script tags in dependency order
+index.html          WebGL + HUD canvases, title screen, overlays; 25 script tags in dependency order
 style.css           fullscreen canvases, title / menu / overlay / cheat console styling
 js/config.js        all tuning constants (CFG)
 js/util.js          math helpers, seeded RNG (mulberry32), spatial grid
-js/world.js         deterministic city generation, districts, building lots, road graph
+js/world.js         the Bali map: coastline, volcanoes, towns, building lots, road graph
 js/camera.js        third-person orbit camera, collision, cinematic shots, projection
 js/gfx.js           procedural tiling materials (asphalt, concrete, sand, roofs...)
 js/ground.js        ground heights, scenery placement, ground / light-map baking
 js/gl.js            WebGL2 helpers: matrices, mesh builder, buffers, textures
 js/tex3d.js         facade, foliage, sign and effect textures
-js/city3d.js        builds the 3D city: buildings, roofs, props, terrain, ground mesh
-js/models.js        car models, wheels, posed people
+js/meshes.js        generated: people and building kit from Blender (do not edit)
+js/city3d.js        builds the 3D city: places the building kit, roofs, props, terrain, ground mesh
+js/models.js        car models, wheels; skins and poses the people
 js/shaders.js       GLSL: lit, shadow, sky, sea, sprites, decals, markers, post
 js/render.js        WebGL2 renderer: shadows, lights, sea, effects, bloom, grading
-js/input.js         keyboard + optional gamepad
+js/input.js         keyboard + gamepads, split-screen pads (P1 / P2)
 js/audio.js         procedural WebAudio (engine, siren, radio, one-shots)
 js/player.js        on-foot movement, punch, enter/exit/carjack
 js/vehicles.js      car pool, arcade physics, traffic AI, collisions
 js/npc.js           pedestrians + traffic drivers
 js/police.js        heat/stars, cop chase AI, roadblocks, busted
 js/missions.js      the five missions as a pure state machine
-js/hud.js           canvas HUD: rotating radar, health, cash, stars, clock, speedometer, objective
+js/net.js           online client: WebSocket, remote players, proxy cars, chat
+js/hud.js           canvas HUD per view: radar, health, cash, stars, speedometer, name tags, online layer
 js/cheats.js        cheat console and codes
-js/title.js         title menu, controls panel, attract-mode camera
-js/game.js          fixed-step loop, states, transitions, save/load
+js/title.js         title menu, controls + online panels, attract-mode camera
+js/game.js          fixed-step loop, states, modes (single / split / online), save/load
+server/server.js    online room server + static file server (Node, zero dependencies)
 test/logic.test.js  headless test suite (node test/logic.test.js)
+tools/blender/      Blender scripts that make js/meshes.js
+tools/unreal/       export to glTF and the Unreal Engine importer
 docs/images/        README banner and screenshots
 ```
+
+</details>
+
+<details>
+<summary><b>Models</b>: rebuilding them in Blender, and the Unreal version</summary>
+
+You only need this to change the models. Blender 5 makes `js/meshes.js`:
+
+```
+tools/blender/build.sh human_base_meshes_bundle.blend
+```
+
+The bodies start from the
+[Human Base Meshes bundle](https://www.blender.org/download/demo-files/)
+(realistic bodies by Dan Ulrich, CC0). Clothes, hair, the rig weights and the
+37 building parts are made by the scripts in `tools/blender`.
+
+The same models, map and walk cycles can go into an Unreal Engine 5.9 project
+that has the Python plugin enabled. It is a level to look at, not a playable
+port:
+
+```
+node tools/unreal/export.js <project dir>
+UnrealEditor-Cmd <project>.uproject -run=pythonscript -script=tools/unreal/import.py -AllowCommandletRendering
+```
+
+The importer worked if its log ends with `NEON DONE`. Textures are read from
+`<project dir>/Import/textures`. On a Mac, Unreal also needs Xcode's Metal
+Toolchain (`xcodebuild -downloadComponent MetalToolchain`).
+`tools/unreal/shot.py` photographs the level.
 
 </details>
 
@@ -297,6 +382,17 @@ docs/images/        README banner and screenshots
   gore.
 - **Saves** go to `localStorage` under the key `ncc_save_v1`. The title
   screen offers CONTINUE when a save exists.
+- **Split screen draws the city once per view.** Each view gets its own
+  viewport, shadow pass, ground chunks and lights. Bloom runs once, and the
+  final pass runs per view, so each half can flash red or fade grey on its
+  own.
+- **Online, each browser runs its own city.** Only players and the cars they
+  drive go over the wire, 20 times a second, and remote players are drawn
+  120 ms in the past so they move smoothly. Parked cars come from the seed,
+  so a parked car someone takes is the same car on every screen. Whoever
+  throws the punch or drives the car decides the hit, and the victim's own
+  game applies it. The server relays messages, keeps scores and the clock,
+  and sends nothing but the game's own files.
 
 </details>
 
@@ -306,9 +402,8 @@ docs/images/        README banner and screenshots
 node test/logic.test.js
 ```
 
-The suite makes **82 assertions** and runs headless in Node, with no browser,
-DOM or WebGL. Every module loads without touching the DOM until `init`. It
-covers:
+The suite runs **99 tests** headless in Node, with no browser, DOM or WebGL.
+Every module loads without touching the DOM until `init`. It covers:
 
 - math utilities and seeded-RNG determinism
 - world determinism (the same seed builds the same city) and road-graph
@@ -319,6 +414,12 @@ covers:
 - the 3D layer: matrices, ground heights, city mesh build, car and people
   models
 - the camera, camera-relative movement, and every cheat
+- split screen: separate pads and cameras, punches and run-overs between the
+  players, per-player busted and wasted, either player starting a job
+- online: remote-player interpolation, proxy cars, hits and the kill feed,
+  plus a real server on a random port (only the game's files are served;
+  rooms, state relay, hits, deaths, scores, chat, version check). These
+  server tests need Node 22+ and are skipped on older versions.
 
 ## ⚠️ Known limitations
 
@@ -327,9 +428,18 @@ covers:
 - Shadows reach about 60 m around the camera. The distance fog hides the
   unshadowed city beyond that.
 - The camera collides only with buildings, not with lamp posts or trees.
+- The map is a caricature: distances are squeezed so that a drive across
+  the island takes minutes, and Nusa Penida has no road to it.
 - There is only one bridge. Parking across it can gridlock traffic for a
   while, until the AI eventually reverses out.
-- There is no multiplayer, no cutscenes and no interiors.
+- There are no cutscenes and no interiors.
+- Online, only players and the cars they drive are shared. Traffic,
+  pedestrians, cops and the wanted level are each player's own, so a car
+  crash or a chase looks different on every screen.
+- Online play trusts the players. There are no accounts and no anti-cheat,
+  so play with people you know.
+- The server has no NAT traversal. Over the internet it needs a forwarded
+  port or a host with a public address.
 
 ---
 

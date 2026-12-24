@@ -9,7 +9,8 @@ var NPC = (function () {
   var list = [];
   var POOL = 96;              // 52 walkers + 26 traffic drivers + slack
   var rng = null;
-  var playerRef = null;       // set by game.js (used for flee threats)
+  var playerRef = null;       // player one (set by game.js)
+  var players = [];           // every local player (split screen = 2)
 
   api.list = list;
 
@@ -37,6 +38,13 @@ var NPC = (function () {
     return null;
   }
 
+  function farFromPlayers(x, y, minDist) {
+    for (var i = 0; i < players.length; i++) {
+      if (U.dist2(x, y, players[i].x, players[i].y) < minDist * minDist) return false;
+    }
+    return true;
+  }
+
   function spawnWalkable(p, farFromX, farFromY, minDist) {
     var tiles = World.getTiles();
     var W = World.getWidth(), H = World.getHeight();
@@ -47,6 +55,7 @@ var NPC = (function () {
       var px = (tx + 0.5) * CFG.TILE, py = (ty + 0.5) * CFG.TILE;
       if (minDist && farFromX !== undefined &&
           U.dist2(px, py, farFromX, farFromY) < minDist * minDist) continue;
+      if (minDist && !farFromPlayers(px, py, minDist)) continue;
       p.x = px; p.y = py;
       return true;
     }
@@ -59,7 +68,6 @@ var NPC = (function () {
   // Walkable tile in a ring around (cx,cy), outside the current view.
   function spawnNear(p, cx, cy, minD, maxD) {
     var tiles = World.getTiles(), W = World.getWidth(), H = World.getHeight();
-    var vr = Camera.viewRect(40);
     for (var tries = 0; tries < 60; tries++) {
       var a = rng() * Math.PI * 2, d = minD + rng() * (maxD - minD);
       var px = cx + Math.cos(a) * d, py = cy + Math.sin(a) * d;
@@ -67,21 +75,24 @@ var NPC = (function () {
       if (tx < 0 || ty < 0 || tx >= W || ty >= H) continue;
       var t = tiles[ty * W + tx];
       if (t !== World.T.SIDEWALK && t !== World.T.PARK && t !== World.T.SAND) continue;
-      if (px > vr.left && px < vr.right && py > vr.top && py < vr.bottom) continue;
-      if (Camera.inView && Camera.inView(px, py, 1600)) continue;
+      if (Camera.anyInRect(px, py, 40)) continue;
+      if (Camera.anyInView(px, py, 1600)) continue;
+      if (!farFromPlayers(px, py, minD * 0.9)) continue;
       p.x = (tx + 0.5) * CFG.TILE; p.y = (ty + 0.5) * CFG.TILE;
       return true;
     }
     return false;
   }
 
+  var recycleRR = 0;
   function recyclePeds() {
-    if (!playerRef) return;
+    if (!players.length) return;
     for (var i = 0; i < list.length; i++) {
       var p = list[i];
       if (!p.active || p.car || p.down) continue;
-      if (U.dist2(p.x, p.y, playerRef.x, playerRef.y) < 1450 * 1450) continue;
-      if (spawnNear(p, playerRef.x, playerRef.y, 480, 1150)) {
+      if (!farFromPlayers(p.x, p.y, 1450)) continue;
+      var a = players[recycleRR++ % players.length];
+      if (spawnNear(p, a.x, a.y, 480, 1150)) {
         p.state = 'walk'; p.dir = rng() * Math.PI * 2; p._lx = p.x; p._ly = p.y;
       }
     }
@@ -90,6 +101,7 @@ var NPC = (function () {
   api.init = function (rngFn, player) {
     rng = rngFn || U.makeRNG(CFG.SEED ^ 0x9e37);
     playerRef = player || null;
+    players = playerRef ? [playerRef] : [];
     list.length = 0;
     for (var i = 0; i < POOL; i++) {
       var p = makePed();
@@ -126,7 +138,12 @@ var NPC = (function () {
     }
   };
 
-  api.setPlayer = function (pl) { playerRef = pl; };
+  api.setPlayer = function (pl) { playerRef = pl; players = pl ? [pl] : []; };
+  // Every local player: walkers recycle around, respawn away from and step aside for all of them.
+  api.setPlayers = function (list2) {
+    players = (list2 || []).slice();
+    playerRef = players[0] || null;
+  };
 
   function freePed(p) {
     if (p.car) { p.car.driver = null; p.car = null; }
@@ -380,8 +397,9 @@ var NPC = (function () {
         }
       }
     }
-    var pl = playerRef;
-    if (pl && !pl.inCar && !pl.car) {
+    for (var pi = 0; pi < players.length; pi++) {
+      var pl = players[pi];
+      if (!pl || pl.inCar || pl.car) continue;
       for (var k = 0; k < sweep.length; k++) {
         var P = sweep[k], ex = P.x - pl.x, ey = P.y - pl.y, e2 = ex * ex + ey * ey;
         if (e2 >= SEP * SEP) continue;

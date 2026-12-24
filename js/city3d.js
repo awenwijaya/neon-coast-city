@@ -4,6 +4,7 @@
    - batches: texture key -> GLU.Mesh (buildings, roofs, props, foliage, terrain)
    - ground:  one mesh of every city tile (curbs, beach slope, bridge causeway)
               with an index range per 256-unit chunk
+   - kit:     part name -> instances of the Blender building kit (js/meshes.js)
    - lights:  street-lamp heads, aviation lights, fountains (for sprites / fx)
 
    Material ids (vertex attribute, see render.js shader):
@@ -16,7 +17,7 @@ var City3D = (function () {
   var TILE = CFG.TILE;
   var FW, FLOOR, GF, UPH, CURB;
   var B = {};
-  var lights = null;
+  var lights = null, K = {};
   var C = function (hex, f) { return GLU.col(hex, f); };
 
   function batch(name) { return B[name] || (B[name] = new GLU.Mesh()); }
@@ -50,6 +51,12 @@ var City3D = (function () {
     var t = new GLU.Mesh();
     t.box(0, y0, -half, L, y1, half, col, mat, 63);
     m.append(t, GLU.model(M4, ax, 0, az, Math.atan2(dz, dx), 0, 0, 1));
+  }
+
+  // One instance of a kit part: position, heading as a unit vector, colour,
+  // night-light seed, scale, pitch and a stretch along the part's length.
+  function kit(name, x, y, z, dx, dz, col, seed, s, pitch, len) {
+    (K[name] || (K[name] = [])).push(x, y, z, s || 1, dx, dz, pitch || 0, len || 1, col ? col[0] : 1, col ? col[1] : 1, col ? col[2] : 1, seed || 0);
   }
 
   function place(m, tmpl, x, y, z, heading, s) { m.append(tmpl, GLU.model(M4, x, y, z, heading || 0, 0, 0, s || 1)); }
@@ -87,8 +94,59 @@ var City3D = (function () {
             [b.x1, b.y0, b.x0, b.y0, 0, -1], [b.x0, b.y0, b.x0, b.y1, -1, 0]];
   }
 
+  var ACCENT = ['#c8323f', '#1d6fa8', '#23897d', '#e08a3c', '#7a4a8c', '#3d7a45', '#d9a73a', '#2f3b4a'];
+  function isStreet(s) {
+    var tx = Math.floor((s[0] + s[2]) / 2 / TILE + s[4] * 0.6), ty = Math.floor((s[1] + s[3]) / 2 / TILE + s[5] * 0.6);
+    var t = World.tileAt(tx, ty);
+    return t === World.T.SIDEWALK || t === World.T.ROAD;
+  }
+  // Walls assembled from the kit, one module per map tile and floor.
+  function kitWalls(lot, b, tint) {
+    var r = U.makeRNG(((lot.seed >>> 0) ^ 0xb11d) >>> 0), st = lot.style, S = sides(b), front = frontSide(lot);
+    var floors = Math.max(1, Math.round((b.h1 - GF) / FLOOR) + 1), house = st === 'house';
+    var modern = r() < 0.45, bal = house ? 0.55 : (r() < 0.6 ? 0.7 : 0.25), base = lot.style === 'concrete';
+    for (var i = 0; i < 4; i++) {
+      var s = S[i], len = Math.abs(s[2] - s[0]) + Math.abs(s[3] - s[1]), n = Math.round(len / TILE), k = len / n / TILE;
+      var dx = (s[2] - s[0]) / len, dz = (s[3] - s[1]) / len, street = i === front || isStreet(s), door = Math.floor(n / 2);
+      var brand = C(ACCENT[Math.floor(r() * ACCENT.length)]);
+      for (var f = 0; f < floors; f++) for (var j = 0; j < n; j++) {
+        var x = s[0] + dx * j * TILE * k, z = s[1] + dz * j * TILE * k, y = f ? fh(f) : 0, part, col = tint, q = r();
+        if (!f) {
+          if (house) part = i === front && j === door ? 'hgDoor' : (q < 0.74 ? 'hgWin' : 'hgPlain');
+          else if (!street) part = q < 0.55 ? 'hgWin' : 'hgPlain';
+          else {
+            col = base ? brand : C(ACCENT[Math.floor(r() * ACCENT.length)]);
+            part = base ? 'sgLobby' : (j > 0 && j < n - 1 && q < 0.42 ? 'sgWarung' : (q < 0.84 ? 'sgGlass' : 'sgRoll'));
+            if (!base && r() < 0.5) kit('awning', x, 0, z, dx, dz, C(ACCENT[Math.floor(r() * ACCENT.length)]), 0, 1, 0, k);
+          }
+        } else if (house) part = street && (j === door || (n > 4 && q < 0.2)) && r() < bal ? 'huBal' : (q > 0.84 && i !== front ? 'huAC' : 'huWin');
+        else if (base) part = q < 0.75 ? 'suFin' : 'suWin';
+        else part = street && r() < bal ? 'suBal' : (!street && q < 0.3 ? 'suAC' : (modern && q < 0.8 ? 'suFin' : 'suWin'));
+        kit(part, x, y, z, dx, dz, col, r(), 1, 0, k);
+      }
+      for (f = 0; f < floors; f++) kit((house ? 'hc' : 'sc') + (f ? 'U' : 'G'), s[0], f ? fh(f) : 0, s[1], dx, dz, null, 0);
+      for (j = 0; j < n; j++) if (house) kit('band', s[0] + dx * j * TILE * k, b.h1, s[1] + dz * j * TILE * k, dx, dz, null, 0, 1, 0, k);
+    }
+  }
+  // Coping stones on top of a flat roof's parapet.
+  function coping(b, y) {
+    var S = sides(b);
+    for (var i = 0; i < 4; i++) {
+      var s = S[i], len = Math.abs(s[2] - s[0]) + Math.abs(s[3] - s[1]), n = Math.round(len / TILE), k = len / n / TILE;
+      for (var j = 0; j < n; j++) kit('coping', s[0] + (s[2] - s[0]) * j / n, y, s[1] + (s[3] - s[1]) * j / n, (s[2] - s[0]) / len, (s[3] - s[1]) / len, null, 0, 1, 0, k);
+    }
+  }
+  // Tile caps laid from one point to another, along ridges and hips.
+  function ridge(a, b) {
+    var dx = b[0] - a[0], dy = b[1] - a[1], dz = b[2] - a[2], h = Math.hypot(dx, dz), L = Math.hypot(h, dy);
+    if (L < 2) return;
+    var n = Math.max(1, Math.round(L / 8)), p = Math.atan2(dy, h);
+    for (var i = 0; i < n; i++) kit('ridge', a[0] + dx * i / n, a[1] + dy * i / n - 0.3, a[2] + dz * i / n, dx / h, dz / h, null, 0, 1, p, L / n / 8);
+  }
+
   function walls(lot, b, tint, seed) {
     var st = lot.style;
+    if (b.h0 < 1 && (st === 'house' || st === 'deco' || st === 'concrete')) return kitWalls(lot, b, tint);
     var up = batch('fac:' + st + ':up'), gr = batch('fac:' + st + ':gr');
     var u = (lot.seed % 8) * 32;
     var S = sides(b), mat = 7 + seed;
@@ -125,7 +183,7 @@ var City3D = (function () {
   }
 
   function hipRoof(b, y, key, tint) {
-    var m = batch('roof:' + key), o = 4;
+    var m = batch('roof:' + key), o = 10;
     var x0 = b.x0 - o, x1 = b.x1 + o, z0 = b.y0 - o, z1 = b.y1 + o;
     var w = x1 - x0, d = z1 - z0, k = 1 / 128;
     var pitch = 0.62;
@@ -147,6 +205,22 @@ var City3D = (function () {
              [[z0 * k, 0], [z1 * k, 0], [(z1 - hd) * k, sl2 * k], [(z0 + hd) * k, sl2 * k]]);
       m.tri([x0, y, z1], [x1, y, z1], [xm, rh2, z1 - hd], tint, 0, [[x0 * k, 0], [x1 * k, 0], [xm * k, sl2 * k]]);
       m.tri([x1, y, z0], [x0, y, z0], [xm, rh2, z0 + hd], tint, 0, [[x1 * k, 0], [x0 * k, 0], [xm * k, sl2 * k]]);
+    }
+    // ridge caps, upswept hip ends, carved crowns and the tile ends along the eaves
+    var ra = w >= d ? [x0 + d / 2, y + d / 2 * pitch, (z0 + z1) / 2] : [(x0 + x1) / 2, y + w / 2 * pitch, z0 + w / 2];
+    var rb = w >= d ? [x1 - d / 2, ra[1], ra[2]] : [ra[0], ra[1], z1 - w / 2];
+    ridge(ra, rb);
+    ridge([x0, y, z0], ra); ridge([x1, y, z1], rb);
+    if (w >= d) { ridge([x0, y, z1], ra); ridge([x1, y, z0], rb); } else { ridge([x1, y, z0], ra); ridge([x0, y, z1], rb); }
+    var q = Math.SQRT1_2;
+    kit('celedu', x0 + 2, y + 1, z0 + 2, -q, -q, null, 0); kit('celedu', x1 - 2, y + 1, z0 + 2, q, -q, null, 0);
+    kit('celedu', x0 + 2, y + 1, z1 - 2, -q, q, null, 0); kit('celedu', x1 - 2, y + 1, z1 - 2, q, q, null, 0);
+    kit('murda', ra[0], ra[1], ra[2], 1, 0, null, 0);
+    if (Math.hypot(rb[0] - ra[0], rb[2] - ra[2]) > 14) kit('murda', rb[0], rb[1], rb[2], 1, 0, null, 0);
+    var E = sides({ x0: x0, y0: z0, x1: x1, y1: z1 });
+    for (var e = 0; e < 4; e++) {
+      var g = E[e], gl = Math.abs(g[2] - g[0]) + Math.abs(g[3] - g[1]), gn = Math.round(gl / 32);
+      for (var j = 0; j < gn; j++) kit('eave', g[0] + (g[2] - g[0]) * j / gn, y - 0.1, g[1] + (g[3] - g[1]) * j / gn, (g[2] - g[0]) / gl, (g[3] - g[1]) / gl, null, 0, 1, 0, gl / gn / 32);
     }
     // soffit (underside of the eaves) and a fascia board
     var p = batch('plain'), sc = C('#e8e2d6');
@@ -248,8 +322,7 @@ var City3D = (function () {
       var aw = 9 + r() * 8, ad = 8 + r() * 6, ah = 6 + r() * 4;
       var ap = spot(aw, ad);
       if (!ap) continue;
-      p.box(ap[0], y, ap[1], ap[0] + aw, y + ah, ap[1] + ad, C('#c0c4c7'), 0);
-      p.cyl(ap[0] + aw * 0.6, ap[1] + ad / 2, y + ah, y + ah + 0.8, Math.min(aw, ad) * 0.32, Math.min(aw, ad) * 0.32, 10, C('#40464b'), 0, 2);
+      kit('acBig', ap[0] + aw / 2, y, ap[1] + ad / 2, r() < 0.5 ? 1 : -1, 0, null, 0, Math.min(aw / 12, ad / 9) * 0.95);
     }
     if (area > 14000 && kind !== 'terrace') {
       var nt = 2 + Math.floor(r() * 2), ct = spot(12 * nt, 24, 20);
@@ -261,26 +334,18 @@ var City3D = (function () {
       }
     }
     if (area > 9000 && r() < 0.4 && top) { // solar panels (reflective)
-      var sw = Math.min(w * 0.45, 70), sp = spot(sw, 30);
+      var sw = Math.min(w * 0.45, 70), sp = spot(sw, 18);
       if (sp) {
-        for (var rw = 0; rw < 3; rw++) {
-          var z0 = sp[1] + rw * 10;
-          p.quad([sp[0], y + 1.5, z0 + 8], [sp[0] + sw, y + 1.5, z0 + 8], [sp[0] + sw, y + 4.5, z0], [sp[0], y + 4.5, z0], C('#1d2c4d'), 2);
-        }
+        for (var rw = 0; rw + 21 <= sw; rw += 23) kit('solar', sp[0] + rw + 10.5, y, sp[1] + 9, 1, 0, null, 0);
       }
     }
-    if (r() < 0.45) { // water tank on legs
+    if (r() < 0.7) { // water tank on legs
       var tp = spot(16, 16);
       if (tp) {
-        var tx = tp[0] + 8, tz = tp[1] + 8, tr = 6 + r() * 2;
-        for (var lg = 0; lg < 4; lg++) {
-          var la = lg * Math.PI / 2 + 0.78;
-          p.box(tx + Math.cos(la) * tr * 0.7 - 0.6, y, tz + Math.sin(la) * tr * 0.7 - 0.6, tx + Math.cos(la) * tr * 0.7 + 0.6, y + 7, tz + Math.sin(la) * tr * 0.7 + 0.6, C('#4a4a4a'), 0);
-        }
-        p.cyl(tx, tz, y + 7, y + 20, tr, tr, 12, C('#7c5d42'), 0, 1);
-        p.cyl(tx, tz, y + 20, y + 25, tr + 0.6, 0, 12, C('#5f4632'), 0, 0);
+        kit('tank', tp[0] + 8, y, tp[1] + 8, 1, 0, C(['#e07b2e', '#2f6fb0', '#c9ccd0', '#2f7d5a'][Math.floor(r() * 4)]), 0);
       }
     }
+    if (r() < 0.5) { var dp = spot(8, 8); if (dp) kit('dish', dp[0] + 4, y, dp[1] + 4, 0.8, 0.6, null, 0); }
     if (top && lot.floors >= 24 && r() < 0.6) { // antenna mast
       var ax = b.x0 + w * (0.3 + r() * 0.4), az = b.y0 + d * (0.3 + r() * 0.4), ah2 = 50 + r() * 90;
       p.cyl(ax, az, y, y + ah2, 1.4, 0.5, 6, C('#c9ced2'), 0, 0);
@@ -290,16 +355,7 @@ var City3D = (function () {
   }
 
   // Which side of a lot faces the street (prefers the beach / south).
-  function frontSide(lot) {
-    var T = World.T;
-    var mx = Math.floor((lot.x0 + lot.x1) / 2), my = Math.floor((lot.y0 + lot.y1) / 2);
-    var cand = [[mx, lot.y1, 0], [lot.x1, my, 1], [mx, lot.y0 - 1, 2], [lot.x0 - 1, my, 3]];
-    for (var i = 0; i < cand.length; i++) {
-      var t = World.tileAt(cand[i][0], cand[i][1]);
-      if (t === T.SIDEWALK || t === T.ROAD || t === T.SAND) return cand[i][2];
-    }
-    return 0;
-  }
+  function frontSide(lot) { return World.frontSide(lot); }
 
   function neonTubes(lot, b, col) {
     var m = batch('plain'), y = b.h1 - 3, o = 0.8, t = 0.7;
@@ -341,49 +397,6 @@ var City3D = (function () {
     }
   }
 
-  function decoLedges(b, col) {
-    var m = batch('plain'), o = 2.6;
-    var floors = Math.round((b.h1 - GF) / FLOOR);
-    for (var k = 1; k <= floors; k++) {
-      var y = GF + k * FLOOR - 2.2;
-      if (y < b.h0 + 2 || y > b.h1 - 4) continue;
-      m.box(b.x0 - o, y, b.y1, b.x1 + o, y + 1.4, b.y1 + o, col, 0, 63);
-      m.box(b.x0 - o, y, b.y0 - o, b.x1 + o, y + 1.4, b.y0, col, 0, 63);
-      m.box(b.x0 - o, y, b.y0, b.x0, y + 1.4, b.y1, col, 0, 63);
-      m.box(b.x1, y, b.y0, b.x1 + o, y + 1.4, b.y1, col, 0, 63);
-    }
-  }
-
-  function awnings(lot, b) {
-    if (b.h0 > 0) return;
-    var m = batch('plain');
-    var cols = ['#d62839', '#1d78b5', '#2a9d8f', '#f4a261', '#ffffff'];
-    var S = sides(b);
-    for (var i = 0; i < 4; i++) {
-      var s = S[i];
-      var tx = Math.floor((s[0] + s[2]) / 2 / TILE + s[4] * 0.6), ty = Math.floor((s[1] + s[3]) / 2 / TILE + s[5] * 0.6);
-      if (World.tileAt(tx, ty) !== World.T.SIDEWALK) continue;
-      var len = Math.abs(s[2] - s[0]) + Math.abs(s[3] - s[1]);
-      var dx = (s[2] - s[0]) / len, dz = (s[3] - s[1]) / len;
-      var ox = s[4] * 9, oz = s[5] * 9, white = C('#f4f1ea');
-      for (var a = 6; a + 52 <= len; a += 64) {
-        var col = C(cols[(lot.seed + a) % cols.length]);
-        var striped = col !== white && ((lot.seed + a) & 1);
-        // canvas top in stripes, a darker underside a little below it (never coplanar), striped valance
-        for (var k = 0; k < 8; k++) {
-          var c0 = a + k * 6.5, c1 = c0 + 6.5, sc = striped && (k & 1) ? white : col;
-          var ax = s[0] + dx * c0, az = s[1] + dz * c0, bx = s[0] + dx * c1, bz = s[1] + dz * c1;
-          m.quad([ax + ox, 34, az + oz], [bx + ox, 34, bz + oz], [bx, 40, bz], [ax, 40, az], sc, 0);
-          m.quad([ax + ox, 31, az + oz], [bx + ox, 31, bz + oz], [bx + ox, 34, bz + oz], [ax + ox, 34, az + oz], sc, 0);
-        }
-        var ux = s[0] + dx * a, uz = s[1] + dz * a, vx = s[0] + dx * (a + 52), vz = s[1] + dz * (a + 52);
-        var ix = -s[4] * 0.35, iz = -s[5] * 0.35;
-        m.quad([ux, 39.4, uz], [vx, 39.4, vz], [vx + ox + ix, 33.4, vz + oz + iz], [ux + ox + ix, 33.4, uz + oz + iz],
-               [col[0] * 0.55, col[1] * 0.55, col[2] * 0.55], 0);
-      }
-    }
-  }
-
   function building(lot) {
     var boxes = lot.boxes = makeBoxes(lot);
     var r = U.makeRNG(((lot.seed >>> 0) ^ 0x3d) >>> 0);
@@ -394,6 +407,10 @@ var City3D = (function () {
       var b = boxes[i];
       walls(lot, b, tint, seed);
       var y = b.h1;
+      if (st !== 'house' && b.top && lot.roof === 'hipTile') {      // tiled Balinese roof on shops and hotels
+        hipRoof(b, y, 'terracotta', C('#ffffff'));
+        continue;
+      }
       if (st === 'house') {
         hipRoof(b, y, lot.roof === 'hipShingle' ? 'shingle' : 'terracotta', C('#ffffff'));
         continue;
@@ -406,7 +423,7 @@ var City3D = (function () {
              : (st === 'concrete' ? (r() < 0.5 ? 'gravel' : 'membrane') : 'membrane');
       roofTop(b, rk, st === 'deco' ? [tint[0] * 0.35 + 0.65, tint[1] * 0.35 + 0.65, tint[2] * 0.35 + 0.65] : C('#ffffff'), y);
       parapet(b, y, pc, 2, st === 'deco' ? 5 : 3.5);
-      if (st === 'deco') decoLedges(b, C('#ffffff'));
+      if (st === 'deco' || st === 'concrete') coping(b, y + (st === 'deco' ? 4 : 2.5));
       roofProps(lot, b, y, r);
       if (b.top) {
         if (lot.neon) neonTubes(lot, b, C(lot.neon));
@@ -420,7 +437,6 @@ var City3D = (function () {
         }
       }
     }
-    if (st === 'deco' || (st === 'concrete' && r() < 0.4)) awnings(lot, boxes[0]);
   }
 
   /* ---------------- street furniture + vegetation ---------------- */
@@ -628,6 +644,8 @@ var City3D = (function () {
     for (i = 0; i < S.planters.length; i++) p.box(S.planters[i].x - 11, CURB, S.planters[i].y - 11, S.planters[i].x + 11, CURB + 6, S.planters[i].y + 11, C('#b9ad99'), 0);
     for (i = 0; i < S.signals.length; i++) signalAt(S.signals[i], CURB);
     for (i = 0; i < S.hedges.length; i++) hedgeRing(S.hedges[i], CURB);
+    for (i = 0; i < S.penjors.length; i++) penjorAt(S.penjors[i], CURB);
+    for (i = 0; i < S.temples.length; i++) templeAt(S.temples[i]);
   }
   function isPlanter(t) {
     var S = Ground.scenery.planters;
@@ -638,140 +656,215 @@ var City3D = (function () {
   /* ---------------- bridge, edges ---------------- */
 
   function bridgeAndEdges() {
-    var p = batch('plain');
-    var BX = World.BRIDGE_X * TILE, Z0 = World.SAND_Y * TILE, ZE = World.getWorldH();
-    var concrete = C('#cfcac0'), rail = C('#e6e3dc');
-    for (var s = 0; s < 2; s++) {
-      var x = s ? BX + 2 * TILE : BX;
-      var o = s ? 1 : -1;
-      p.box(Math.min(x, x + o * 2.5), 0, Z0, Math.max(x, x + o * 2.5), 6, ZE, concrete, 0, 63);
-      for (var z = Z0 + 8; z < ZE; z += 24) p.box(x + o * 1.25 - 0.8, 6, z - 0.8, x + o * 1.25 + 0.8, 12, z + 0.8, rail, 0);
-      p.box(Math.min(x, x + o * 2.5), 11, Z0, Math.max(x, x + o * 2.5), 12.6, ZE, rail, 0, 63);
-    }
-    // road closed barrier at the end of the bridge
-    for (var b = 0; b < 4; b++) {
-      var bx = BX + 4 + b * 15;
-      p.box(bx, 0, ZE - 10, bx + 12, 9, ZE - 7, C(b % 2 ? '#ffffff' : '#e63946'), 0, 63);
-      p.box(bx + 1, 0, ZE - 9.5, bx + 2, 9, ZE - 7.5, C('#333333'), 0);
-    }
-    // causeway continues into the haze beyond the city limit
-    p.box(BX - 2.5, -40, ZE, BX + 2 * TILE + 2.5, 0, ZE + 2600, C('#6f6b66'), 0, 63);
-    // jersey barriers along the north, west and east city limits
-    var ww = World.getWorldW(), lim = World.SAND_Y * TILE;
-    var jb = C('#c9c5bc');
-    p.box(-6, 0, -6, ww + 6, 8, -1, jb, 0, 63);
-    p.box(-6, 0, -1, -1, 8, lim, jb, 0, 63);
-    p.box(ww + 1, 0, -1, ww + 6, 8, lim, jb, 0, 63);
+    var p = batch('plain'), concrete = C('#cfcac0'), rail = C('#e6e3dc');
+    World.getBridges().forEach(function (b) {
+      var X = b.x * TILE, Z0 = b.y0 * TILE, ZE = b.y1 * TILE;
+      for (var s = 0; s < 2; s++) {
+        var x = s ? X + 2 * TILE : X, o = s ? 1 : -1;
+        p.box(Math.min(x, x + o * 2.5), -5, Z0, Math.max(x, x + o * 2.5), 6, ZE, concrete, 0, 63);
+        for (var z = Z0 + 8; z < ZE; z += 24) p.box(x + o * 1.25 - 0.8, 6, z - 0.8, x + o * 1.25 + 0.8, 12, z + 0.8, rail, 0);
+        p.box(Math.min(x, x + o * 2.5), 11, Z0, Math.max(x, x + o * 2.5), 12.6, ZE, rail, 0, 63);
+      }
+    });
+    airport();
+    World.getLandmarks().forEach(rockTemple);
   }
 
-  /* ---------------- terrain beyond the city ---------------- */
+  /* ---------------- Bali: temples, meru, penjor, airport ---------------- */
 
-  var tn = null;
-  function L(i, j) { return tn[(((i % 64) + 64) % 64) * 64 + (((j % 64) + 64) % 64)]; }
-  function tnoise(x, z) {
-    // smooth value noise from a 64x64 lattice, 4 octaves
-    var v = 0, a = 1, tot = 0, f = 1 / 1400;
-    for (var o = 0; o < 4; o++) {
-      var gx = x * f, gz = z * f, x0 = Math.floor(gx), z0 = Math.floor(gz), fx = gx - x0, fz = gz - z0;
-      fx = fx * fx * (3 - 2 * fx); fz = fz * fz * (3 - 2 * fz);
-      var n0 = L(x0, z0) * (1 - fx) + L(x0 + 1, z0) * fx, n1 = L(x0, z0 + 1) * (1 - fx) + L(x0 + 1, z0 + 1) * fx;
-      v += (n0 * (1 - fz) + n1 * fz) * a; tot += a; a *= 0.5; f *= 2.1;
+  // Meru: a pagoda with an odd number of black thatched roofs.
+  function meruAt(x, z, y0, tiers, s, dx, dz) {
+    if (dx === undefined) { dx = 1; dz = 0; }
+    kit('meruBase', x, y0, z, dx, dz, null, 0, s);
+    var y = y0 + 26 * s, rs = 0;
+    for (var i = 0; i < tiers; i++) {
+      var k = 1 - i / tiers * 0.68;
+      if (i) { var bs = 0.62 * s * k; kit('meruBody', x, y, z, dx, dz, null, 0, bs); y += 5.6 * bs; }
+      rs = 1.7 * s * k;
+      kit('meruRoof', x, y + 1.6 * rs, z, dx, dz, null, 0, rs);
+      y += (i === tiers - 1 ? 9 : 6) * rs;
     }
-    return v / tot;
+    kit('meruTop', x, y, z, dx, dz, null, 0, 0.9 * s);
   }
 
-  function terrainH(x, z) {
-    var ww = World.getWorldW(), Zs = World.WATER_Y * TILE;
-    var dx = Math.max(0, -x, x - ww), dz = Math.max(0, -z);
-    var d = Math.hypot(dx, dz);
-    var base = z > Zs - 96 ? Ground.sandH(z) : CURB;
-    if (z > Zs) base -= (z - Zs) * 0.2;
-    var hill = Gfx.smooth(60, 1700, d) * (220 + 1100 * tnoise(x + 9000, z + 9000)) + Gfx.smooth(0, 400, d) * 14;
-    return base + hill;
+  function templeAt(lot) {
+    var X0 = lot.x0 * TILE + 6, Z0 = lot.y0 * TILE + 6, X1 = lot.x1 * TILE - 6, Z1 = lot.y1 * TILE - 6;
+    var p = batch('plain'), f = frontSide(lot), G = World.TEMPLE.gate;
+    var cx = (X0 + X1) / 2, cz = (Z0 + Z1) / 2;
+    var S = [[X0, Z1, X1, Z1], [X1, Z0, X1, Z1], [X0, Z0, X1, Z0], [X0, Z0, X0, Z1]];
+    function post(x, z) { kit('tPost', x, CURB, z, 1, 0, null, 0); }
+    function wall(x0, z0, x1, z1) {
+      var L = Math.hypot(x1 - x0, z1 - z0), n = Math.max(1, Math.round(L / 16)), dx = (x1 - x0) / L, dz = (z1 - z0) / L;
+      for (var j = 0; j < n; j++) {
+        kit('tWall', x0 + (x1 - x0) * j / n, CURB, z0 + (z1 - z0) * j / n, dx, dz, null, 0, 1, 0, L / n / 16);
+        if (j && j % 4 === 0) post(x0 + (x1 - x0) * j / n, z0 + (z1 - z0) * j / n);
+      }
+    }
+    post(X0, Z0); post(X1, Z0); post(X0, Z1); post(X1, Z1);
+    var F = [[0, 1], [1, 0], [0, -1], [-1, 0]][f], ax = F[1], az = -F[0];         // out of the gate, and along that wall
+    for (var i = 0; i < 4; i++) {
+      var s = S[i], hz = s[1] === s[3];
+      if (i !== f) { wall(s[0], s[1], s[2], s[3]); continue; }
+      if (hz) { wall(s[0], s[1], cx - G, s[1]); wall(cx + G, s[1], s[2], s[1]); } else { wall(s[0], s[1], s[0], cz - G); wall(s[0], cz + G, s[0], s[3]); }
+      // candi bentar: the split gate, two mirrored halves with sheer inner faces
+      var gx = hz ? cx : s[0], gz = hz ? s[1] : cz, H = World.TEMPLE.half + 1;
+      kit('bentar', gx + ax * H, CURB, gz + az * H, ax, az, null, 0, 0.92);
+      kit('bentar', gx - ax * H, CURB, gz - az * H, -ax, -az, null, 0, 0.92);
+    }
+    var r = U.makeRNG((lot.seed ^ 0xba11) >>> 0);
+    meruAt((((lot.x0 + lot.x1) >> 1) + 0.5) * TILE, (((lot.y0 + lot.y1) >> 1) + 0.5) * TILE, CURB, 3 + 2 * Math.floor(r() * 4), 1, ax, az);
+    // small shrines and ceremonial umbrellas along the back
+    for (i = 0; i < 4; i++) {
+      var qx = X0 + 20 + (X1 - X0 - 40) * i / 3, qz = f === 2 ? Z1 - 18 : Z0 + 18;
+      if (i % 3 === 0) { qz = f === 2 ? Z1 - 34 : Z0 + 34; }
+      kit('padma', qx, CURB, qz, f === 2 ? -1 : 1, 0, null, 0, 0.68);
+      tedung(p, qx + 11, qz, i & 1 ? '#f2c230' : '#f5f3ec');
+    }
   }
-  api.terrainH = terrainH;
+  function tedung(p, x, z, col) {
+    p.cyl(x, z, CURB, CURB + 27, 0.5, 0.5, 5, C('#7a4a26'), 0, 0);
+    p.cyl(x, z, CURB + 21, CURB + 22.5, 7, 7, 12, C(col, 0.85), 0, 0);
+    p.cyl(x, z, CURB + 22.5, CURB + 26, 7, 0.4, 12, C(col), 0, 0);
+  }
+
+  function penjorAt(q, y0) {
+    var p = batch('plain'), dx = Math.cos(q.r), dz = Math.sin(q.r), pts = [], rad = [], n = 9;
+    for (var i = 0; i <= n; i++) {      // straight stem, tip bowing over the road
+      var t = i / n, o = 30 * Math.pow(t, 3.2);
+      pts.push([q.x + dx * o, y0 + 84 * t - 22 * Math.pow(t, 6), q.y + dz * o]);
+      rad.push(1.3 - t);
+    }
+    tube(p, pts, rad, 5, C('#d8b85a'), 0, 32);
+    for (i = 3; i < n; i++) {
+      var a = pts[i], c = C(i & 1 ? '#f3e7a6' : '#e8c64a');
+      p.box(a[0] - 0.4, a[1] - 7, a[2] - 0.4, a[0] + 0.4, a[1], a[2] + 0.4, c, 0);
+      p.box(a[0] - 1.6, a[1] - 9, a[2] - 1.6, a[0] + 1.6, a[1] - 6, a[2] + 1.6, c, 0);
+    }
+    var e = pts[n];
+    p.box(e[0] - 0.3, e[1] - 16, e[2] - 0.3, e[0] + 0.3, e[1], e[2] + 0.3, C('#f3e7a6'), 0);
+    p.cyl(e[0], e[2], e[1] - 21, e[1] - 15, 2.6, 0.6, 6, C('#f0d060'), 0, 1);
+    p.box(q.x - 3, y0 + 10, q.y - 3, q.x + 3, y0 + 17, q.y + 3, C('#e9d48a'), 0);
+  }
+
+  // Sea temples: Tanah Lot and Uluwatu on their rocks, Ulun Danu on the lake.
+  function rockTemple(L) {
+    var m = batch('plain'), r = U.makeRNG(Math.floor(L.x * 7 + L.y)), sides = 18, rows = 5, ring = [];
+    for (var j = 0; j <= rows; j++) {
+      ring[j] = [];
+      for (var i = 0; i < sides; i++) {
+        var a = i / sides * Math.PI * 2, t = j / rows, q = L.r * (1.15 - 0.28 * t + 0.1 * Math.sin(t * 9)) * (0.9 + r() * 0.2);
+        ring[j].push([L.x + Math.cos(a) * q, -26 + (L.h + 26) * t + (j && j < rows ? (r() - 0.5) * 5 : 0), L.y + Math.sin(a) * q]);
+      }
+    }
+    for (j = 0; j < rows; j++) for (i = 0; i < sides; i++) {
+      var n = (i + 1) % sides, g = 0.75 + r() * 0.35;
+      m.quad(ring[j][n], ring[j][i], ring[j + 1][i], ring[j + 1][n], C(j === rows - 1 ? '#6f7d4a' : '#6e6257', g), 0);
+    }
+    for (i = 0; i < sides; i++) m.tri([L.x, L.h, L.y], ring[rows][(i + 1) % sides], ring[rows][i], C(L.h < 5 ? '#b5ab95' : '#6d8a45'), 0);
+    meruAt(L.x, L.y, L.h, L.tiers, 1);
+    if (L.r > 40) { meruAt(L.x + 27, L.y - 14, L.h, 3, 0.62); meruAt(L.x - 27, L.y - 10, L.h, 1, 0.7); treeAt(L.x - 18, L.h, L.y + 26, 0.8, 1, 1); treeAt(L.x + 26, L.h, L.y + 18, 0.7, 2, 2); }
+  }
+
+  function airport() {
+    var R = World.getRunway();
+    if (!R) return;
+    var p = batch('plain'), z = R.y0 * TILE, y = CURB;
+    for (var i = 0; i < 2; i++) {
+      var m = new GLU.Mesh(), white = C('#f3f5f7'), tail = C(i ? '#1f7a8c' : '#d1495b'), k = 1;
+      m.box(-95, 13, -9, 72, 31, 9, white, 0, 63);                       // fuselage, nose at +x
+      m.box(72, 15, -7, 84, 28, 7, white, 0, 63); m.box(84, 17, -4, 91, 25, 4, white, 0, 63);
+      m.box(72, 24, -6, 82, 28.3, 6, C('#26323d'), 2, 63);
+      for (var w = 0; w < 14; w++) m.box(-78 + w * 10, 23, -9.3, -74 + w * 10, 26, 9.3, C('#2c3a48'), 2, 63);
+      for (var o = -1; o <= 1; o += 2) {
+        m.quad([22, 16, o * 8], [-14, 16, o * 8], [-42, 20, o * 78], [-28, 20, o * 78], C('#dfe4e8'), 0);
+        m.quad([-14, 15.6, o * 8], [22, 15.6, o * 8], [-28, 19.6, o * 78], [-42, 19.6, o * 78], C('#b9c0c6'), 0);
+        m.box(-12, 9, o * 30 - 5, 12, 17, o * 30 + 5, tail, 0, 63);
+        m.box(-94, 27, Math.min(0, o * 30), -80, 28.5, Math.max(0, o * 30), C('#dfe4e8'), 0, 63);
+        m.box(-22, 0, o * 9 - 2, -16, 14, o * 9 + 2, C('#30343a'), 0, 63);
+      }
+      m.box(-95, 30, -1.2, -76, 58, 1.2, tail, 0, 63);
+      m.box(60, 0, -1.5, 64, 14, 1.5, C('#30343a'), 0, 63);
+      place(p, m, (R.x0 + 8 + i * 9) * TILE, y, z + 42, i ? 0 : 0.03, k);
+    }
+    // control tower
+    var tx = (R.x1 - 3) * TILE, tz = z - 34, ty = Ground.heightAt(tx, tz);
+    p.cyl(tx, tz, ty - 4, ty + 118, 11, 8, 14, C('#e9e4d8'), 0, 0);
+    p.cyl(tx, tz, ty + 118, ty + 134, 13, 18, 14, C('#35505c'), 2, 0);
+    p.cyl(tx, tz, ty + 134, ty + 138, 20, 18, 14, C('#b5573a'), 0, 2);
+    p.cyl(tx, tz, ty + 138, ty + 166, 1, 0.5, 6, C('#d9dde0'), 0, 0);
+    p.box(tx - 1, ty + 166, tz - 1, tx + 1, ty + 168, tz + 1, C('#ff2a2a'), 15);
+    lights.aviation.push([tx, ty + 167, tz]);
+  }
+
+  /* ---------------- volcanoes + islands on the horizon ---------------- */
+
+  var FAR = [ { x: -3600, z: 1500, r: 2300, h: 1000 }, { x: -5600, z: 300, r: 2400, h: 1300 },      // Java
+              { x: 13200, z: 2600, r: 3000, h: 1700 }, { x: 14600, z: 4800, r: 2600, h: 600 } ];     // Lombok
+  function farH(x, z) {
+    var best = -30;
+    for (var i = 0; i < FAR.length; i++) {
+      var f = FAR[i], e = 1 - Math.hypot(x - f.x, z - f.z) / f.r;
+      if (e > -0.2) best = Math.max(best, f.h * Math.pow(Math.max(0, e), 1.6) * (0.8 + 0.4 * Gfx.hash(Math.floor(x / 320), Math.floor(z / 320), 5)) - 12 + e * 60);
+    }
+    return best;
+  }
+
+  // Grid patch with smooth normals; keep(x, z) picks cells, hf the height.
+  function patch(x0, z0, nx, nz, st, hf, keep, colour) {
+    var m = batch('terrain'), hs = new Float32Array((nx + 1) * (nz + 1)), id = new Int32Array((nx + 1) * (nz + 1)).fill(-1), i, j;
+    for (j = 0; j <= nz; j++) for (i = 0; i <= nx; i++) hs[j * (nx + 1) + i] = hf(x0 + i * st, z0 + j * st);
+    function vert(i, j) {
+      var q = j * (nx + 1) + i;
+      if (id[q] >= 0) return id[q];
+      var gx = (hs[j * (nx + 1) + Math.max(0, i - 1)] - hs[j * (nx + 1) + Math.min(nx, i + 1)]) / (2 * st);
+      var gz = (hs[Math.max(0, j - 1) * (nx + 1) + i] - hs[Math.min(nz, j + 1) * (nx + 1) + i]) / (2 * st);
+      var l = Math.hypot(gx, 1, gz), x = x0 + i * st, z = z0 + j * st;
+      id[q] = m.n;
+      m.vert(x, hs[q], z, gx / l, 1 / l, gz / l, x / 300, z / 300, colour(hs[q], 1 - 1 / l, x, z), 0);
+      return id[q];
+    }
+    for (j = 0; j < nz; j++) for (i = 0; i < nx; i++) {
+      if (!keep(x0 + (i + 0.5) * st, z0 + (j + 0.5) * st)) continue;
+      var a = vert(i, j), b = vert(i + 1, j), c = vert(i, j + 1), d = vert(i + 1, j + 1);
+      m.i.push(a, c, b, b, c, d);
+    }
+  }
 
   function terrain() {
+    var T = World.T;
+    function solidAt(x, z) { return World.tileAtPx(x, z) === T.MOUNT; }
+    World.getMounts().forEach(function (M) {
+      var fine = M.terrace ? 8 : 4, st = TILE / fine, x0 = Math.floor(M.x - M.r - 1) * TILE, z0 = Math.floor(M.y - M.r - 1) * TILE, n = Math.ceil(M.r * 2 + 3) * fine;
+      patch(x0, z0, n, n, st, function (x, z) {
+        // the foot meets the plain exactly where the tiles change
+        return solidAt(x - 1, z - 1) && solidAt(x + 1, z - 1) && solidAt(x - 1, z + 1) && solidAt(x + 1, z + 1) ? CURB + World.mountainAt(x, z) : CURB;
+      }, function (x, z) {
+        if (!solidAt(x, z)) return false;
+        var own = Math.hypot(x / TILE - M.x, z / TILE - M.y);          // overlapping hills: nearest summit owns the cell
+        return World.getMounts().every(function (o) { return o === M || Math.hypot(x / TILE - o.x, z / TILE - o.y) >= own; });
+      }, function (h, slope, x, z) {
+        var n = Gfx.hash(Math.floor(x / 24), Math.floor(z / 24), 8);
+        if (M.terrace && h < Math.min(100, M.h)) {                     // rice terraces: bright treads, earthy risers
+          if (slope > 0.12) return [0.2 + n * 0.05, 0.31, 0.12];
+          return Math.floor(h / 13) % 3 === 0 ? [0.42, 0.56, 0.2] : [0.26 + n * 0.08, 0.5 + n * 0.08, 0.14];
+        }
+        var k = M.cone ? Gfx.smooth(M.h * 0.42, M.h * 0.75, h + n * 40) : Gfx.smooth(M.h * 0.8, M.h * 1.6, h);
+        var f = [0.15 + n * 0.07, 0.3 + n * 0.09, 0.11], rock = [0.34 + n * 0.08, 0.3 + n * 0.06, 0.27 + n * 0.05];
+        return [f[0] + (rock[0] - f[0]) * k, f[1] + (rock[1] - f[1]) * k, f[2] + (rock[2] - f[2]) * k];
+      });
+    });
+    patch(-8960, -3200, 24, 24, 320, farH, function (x, z) { return x < -900 && farH(x, z) > -28; }, function (h) { return h < 6 ? [0.6, 0.55, 0.42] : [0.2, 0.3, 0.2]; });
+    patch(9600, -1600, 26, 32, 320, farH, function (x, z) { return farH(x, z) > -28; }, function (h) { return h < 6 ? [0.6, 0.55, 0.42] : [0.2, 0.3, 0.2]; });
+    // forest on the lower slopes
     var r = U.makeRNG(4242);
-    tn = new Float32Array(64 * 64);
-    for (var i = 0; i < tn.length; i++) tn[i] = r();
-    var m = batch('terrain');
-    var ww = World.getWorldW(), wh = World.WATER_Y * TILE;
-    var X0 = -8960, X1 = ww + 8960, Z0 = -8960, Z1 = wh + 7000, STEP = 160;   // cell edges on the city edges
-    var nx = Math.ceil((X1 - X0) / STEP), nz = Math.ceil((Z1 - Z0) / STEP);
-    var hs = new Float32Array((nx + 1) * (nz + 1));
-    var x, z, j;
-    for (j = 0; j <= nz; j++) for (i = 0; i <= nx; i++) hs[j * (nx + 1) + i] = terrainH(X0 + i * STEP, Z0 + j * STEP);
-    var base = m.n;
-    for (j = 0; j <= nz; j++) {
-      for (i = 0; i <= nx; i++) {
-        x = X0 + i * STEP; z = Z0 + j * STEP;
-        var hh = hs[j * (nx + 1) + i];
-        var hl = hs[j * (nx + 1) + Math.max(0, i - 1)], hr = hs[j * (nx + 1) + Math.min(nx, i + 1)];
-        var hd = hs[Math.max(0, j - 1) * (nx + 1) + i], hu = hs[Math.min(nz, j + 1) * (nx + 1) + i];
-        var gx = (hl - hr) / (2 * STEP), gz = (hd - hu) / (2 * STEP), gl = Math.hypot(gx, 1, gz);
-        var slope = 1 - 1 / gl;
-        var n = tnoise(x * 3.1, z * 3.1);
-        var col;
-        if (hh < -1) col = [0.62, 0.56, 0.42];
-        else if (hh < 8) col = [0.78, 0.7, 0.5];
-        else {
-          var g = Math.min(1, hh / 900);
-          col = [0.42 + n * 0.12 + slope * 0.25 + g * 0.1, 0.46 + n * 0.1 - g * 0.05, 0.28 + slope * 0.12];
-        }
-        m.vert(x, hh, z, gx / gl, 1 / gl, gz / gl, x / 300, z / 300, col, 0);
+    World.getMounts().forEach(function (M) {
+      var cnt = Math.round(M.r * M.r * (M.terrace ? 0.25 : 0.9));
+      for (var t = 0; t < cnt; t++) {
+        var a = r() * 6.283, d = M.r * (0.45 + 0.52 * Math.sqrt(r())), x = (M.x + Math.cos(a) * d) * TILE, z = (M.y + Math.sin(a) * d) * TILE;
+        if (!solidAt(x, z)) continue;
+        treeAt(x, Ground.heightAt(x, z) - 1.5, z, 0.9 + r() * 0.8, Math.floor(r() * 4), r() * 6);
       }
-    }
-    for (j = 0; j < nz; j++) {
-      for (i = 0; i < nx; i++) {
-        var xa = X0 + i * STEP, za = Z0 + j * STEP;
-        // skip cells completely inside the city
-        if (xa >= 0 && xa + STEP <= ww && za >= 0 && za + STEP <= wh + 140) continue;
-        var a = base + j * (nx + 1) + i, b = a + 1, c = a + nx + 1, d = c + 1;
-        m.i.push(a, c, b, b, c, d);
-      }
-    }
-    // scattered trees on the hills
-    for (var t = 0; t < 520; t++) {
-      x = X0 + r() * (X1 - X0); z = Z0 + r() * (Z1 - Z0);
-      if (x > -150 && x < ww + 150 && z > -150) continue;
-      var th = terrainH(x, z);
-      if (th < 10) continue;
-      treeAt(x, th - 1, z, 1.6 + r() * 1.4, Math.floor(r() * 4), r() * 6);
-    }
-    hillSign();
-  }
-
-  // Giant white letters on the northern hills (an original landmark).
-  function hillSign() {
-    var F = {
-      N: ['10001', '11001', '10101', '10011', '10001', '10001', '10001'],
-      E: ['11111', '10000', '10000', '11110', '10000', '10000', '11111'],
-      O: ['01110', '10001', '10001', '10001', '10001', '10001', '01110'],
-      C: ['01111', '10000', '10000', '10000', '10000', '10000', '01111'],
-      A: ['01110', '10001', '10001', '11111', '10001', '10001', '10001'],
-      S: ['01111', '10000', '10000', '01110', '00001', '00001', '11110'],
-      T: ['11111', '00100', '00100', '00100', '00100', '00100', '00100'],
-      ' ': ['00000', '00000', '00000', '00000', '00000', '00000', '00000']
-    };
-    var word = 'NEON COAST', px = 16, gap = 30;
-    var total = word.length * (5 * px + gap);
-    var cx = World.getWorldW() * 0.42, cz = -1500;
-    var m = batch('plain'), white = C('#f4f4f0');
-    for (var k = 0; k < word.length; k++) {
-      var g = F[word[k]];
-      var lx0 = cx - total / 2 + k * (5 * px + gap);
-      for (var row = 0; row < 7; row++) {
-        for (var col = 0; col < 5; col++) {
-          if (g[row][col] !== '1') continue;
-          var x = lx0 + col * px;
-          var gy = terrainH(x + px / 2, cz);
-          var y1 = gy + (7 - row) * px + 20, y0 = y1 - px;
-          m.box(x, y0, cz, x + px, y1, cz + 6, white, 0, 63);
-          if (row === 6) m.box(x + px * 0.3, gy - 10, cz + 6, x + px * 0.7, y0, cz + 9, C('#888888'), 0);
-        }
-      }
-    }
+    });
   }
 
   /* ---------------- ground tiles ---------------- */
@@ -780,20 +873,23 @@ var City3D = (function () {
   // UVs come from world position in the shader, so only positions + normals matter.
   function ground() {
     var W = World.getWidth(), Hh = World.getHeight(), T = World.T;
-    var Zs = World.WATER_Y * TILE, deepRow = World.WATER_Y + 6;
+    var SD = World.getShore();
+    function sh(cx, cz) { return Ground.shoreH(SD[Math.round(cz / TILE) * (W + 1) + Math.round(cx / TILE)]); }
     var m = new GLU.Mesh(), white = [1, 1, 1];
     var perChunk = {};
     function inMesh(tx, ty) {
       if (tx < 0 || ty < 0 || tx >= W || ty >= Hh) return false;
-      return ty < deepRow || World.tileAt(tx, ty) === T.BRIDGE;
+      var t = World.tileAt(tx, ty);
+      if (t === T.MOUNT) return false;                      // terrain() draws the slopes
+      return t !== T.WATER || SD[ty * (W + 1) + tx] > -260;   // the deep sea hides its bed
     }
     function cornerH(tx, ty, cx, cz) {   // height of tile (tx,ty) at world corner (cx,cz)
       var t = World.tileAt(tx, ty);
       if (t === T.BRIDGE) return 0;
-      if (t === T.SAND || t === T.WATER) return Ground.sandH(cz);
+      if (t === T.SAND || t === T.WATER) return sh(cx, cz);
+      if (t === T.MOUNT) return CURB;
       return Ground.tileH(tx, ty);
     }
-    function outsideH(cz) { return cz > Zs - 96 ? Ground.sandH(cz) : CURB; }
     for (var ty = 0; ty < Hh; ty++) {
       for (var tx = 0; tx < W; tx++) {
         if (!inMesh(tx, ty)) continue;
@@ -809,10 +905,12 @@ var City3D = (function () {
           var n = nb[s];
           var ha = cornerH(tx, ty, n[2], n[3]), hb = cornerH(tx, ty, n[4], n[5]);
           var na, nbh;
-          if (n[0] < 0 || n[0] >= W || n[1] < 0) { na = outsideH(n[3]); nbh = outsideH(n[5]); }
+          if (n[0] < 0 || n[0] >= W || n[1] < 0) { na = ha; nbh = hb; }
+          else if (World.tileAt(n[0], n[1]) === T.MOUNT) { na = cornerH(n[0], n[1], n[2], n[3]); nbh = na; }
           else if (!inMesh(n[0], n[1])) { na = -26; nbh = -26; }
           else { na = cornerH(n[0], n[1], n[2], n[3]); nbh = cornerH(n[0], n[1], n[4], n[5]); }
           if (ha > na + 0.05 || hb > nbh + 0.05) {
+            if (ha <= na + 0.001) ha = na + 0.001;      // keep the normal defined on wedge-shaped faces
             m.quad([n[2], na, n[3]], [n[4], nbh, n[5]], [n[4], hb, n[5]], [n[2], ha, n[3]], white, 0);
           } else if ((n[0] < 0 || n[0] >= W || n[1] < 0) && (na > ha + 0.05 || nbh > hb + 0.05)) {
             m.quad([n[4], hb, n[5]], [n[2], ha, n[3]], [n[2], na, n[3]], [n[4], nbh, n[5]], white, 0);
@@ -838,7 +936,7 @@ var City3D = (function () {
   api.build = function () {
     FW = Tex3D.FW; FLOOR = Tex3D.FLOOR; GF = Tex3D.GF; UPH = Tex3D.UPH; CURB = Ground.CURB;
     M4 = GLU.m4();
-    B = {};
+    B = {}; K = {};
     lights = { lamps: [], aviation: [], fountains: [] };
     templates();
     var lots = World.getLots();
@@ -847,7 +945,7 @@ var City3D = (function () {
     bridgeAndEdges();
     terrain();
     var g = ground();
-    return { batches: B, ground: g, lights: lights };
+    return { batches: B, ground: g, lights: lights, kit: K };
   };
 
   // Building boxes for camera collision (2D footprint + height).

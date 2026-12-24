@@ -1,6 +1,6 @@
 # NEON COAST CITY - PROGRESS
 
-Last updated: 2026-12-24 (3D third-person renderer + cheats)
+Last updated: 2026-12-24 (multiplayer: split screen + online)
 
 ## Phase status
 
@@ -29,17 +29,24 @@ Last updated: 2026-12-24 (3D third-person renderer + cheats)
   19 original codes. Tests: **82 passed, 0 failed**.
 - Phase 16-18 (2026-12-24): DONE - graphics bug sweep and smooth people,
   judder fix (render interpolation), IK running animation (see below).
+- Phase 19 (multiplayer, 2026-12-24): DONE - two-player split screen and
+  online rooms (new js/net.js + server/server.js). Tests: **95 passed,
+  0 failed** (incl. real-socket server tests).
+
+- Phase 21 (Blender models, 2026-12-24): DONE in the browser game - people
+  and buildings now come from js/meshes.js (see the end of this file).
+  Tests: **99 passed, 0 failed**. Unreal project: imported and rendered.
 
 ## Files (all complete, no placeholders)
 
 index.html, style.css, README.md, PROGRESS.md,
-js/{config,util,world,camera,gfx,ground,gl,tex3d,city3d,models,shaders,render,
-input,audio,player,vehicles,npc,police,missions,hud,cheats,title,game}.js,
-test/logic.test.js
+js/{config,util,world,camera,gfx,ground,gl,tex3d,meshes,city3d,models,shaders,render,
+input,audio,player,vehicles,npc,police,missions,net,hud,cheats,title,game}.js,
+server/server.js, test/logic.test.js
 
 Script order in index.html (verified by test): config, util, world, camera,
-gfx, ground, gl, tex3d, city3d, models, shaders, render, input, audio,
-player, vehicles, npc, police, missions, hud, cheats, title, game.
+gfx, ground, gl, tex3d, meshes, city3d, models, shaders, render, input, audio,
+player, vehicles, npc, police, missions, net, hud, cheats, title, game.
 
 ## Key contracts (verified against source, not memory)
 
@@ -170,7 +177,7 @@ Bugs fixed in this phase:
 
 ## Phase 16 - graphics bug sweep & smooth characters
 
-- People rewritten in js/models.js: Dyn.lathe(m, rings, seg, ...) sweeps
+- (Replaced in phase 21 by Blender meshes.) People rewritten in js/models.js: Dyn.lathe(m, rings, seg, ...) sweeps
   elliptical rings [y, rx, rz, cx, cz] with analytic normals. Profiles in PR
   (torso/pelvis M+F, head, hair styles, face parts, sleeves, hands, legs,
   shoes). LOD 0/1/2 by Manhattan distance (<520, <1300, else); player is
@@ -237,11 +244,63 @@ Bugs fixed in this phase:
   <= 0.11, run <= 0.11, sprint <= 0.04 (no pops); no joint acceleration
   spikes above ~5x the cycle mean.
 
+## Phase 19 - multiplayer (split screen + online)
+
+- Factories: Player.create(idx), Camera.create(), Input.pad('all'|'p1'|'p2').
+  The globals Player / Camera stay player one / the main camera. A player
+  controller has .pad, .cam, .seq (its own busted / wasted sequence), and
+  p.ctrl points back to it.
+- Camera view registry: Camera.setViews([...]), anyInView, anyInRect,
+  shakeAt(amt, x, y) (distance-faded when there are 2+ views). Traffic,
+  pedestrians and cops spawn / recycle against every player and view.
+- render.js: Render.frame({ views: [{ cam, rect, hurt, desat }] }) draws
+  each view into its viewport of the shared MSAA buffer (own shadow pass,
+  chunks, lights); car and people poses are built once; bloom once, then
+  the composite per view (uRect).
+- hud.js: Hud.draw(G, w, h, views) clips per view (own radar with other
+  players as arrows, name tags via cam.projectPoint, split death banners)
+  and draws the online layer once (status, kill feed, chat, Tab board).
+- game.js: G.mode single | split | online; G.players = local players' p.
+  Split: shared cash, missions and wanted level; a respawn there calls
+  Police.clearWanted() (not reset) so the partner's chase doesn't vanish.
+  Police.takeBusted() says who got busted. PvP: Game.punchPlayers,
+  run-overs (car of a local player faster than CFG.MP.CAR_HIT_SPEED), hits
+  credited for 8 s (lastHit).
+- net.js: each client simulates its own city; players' state goes out at
+  20 Hz, remote players are drawn 120 ms in the past. Remote cars are proxy
+  cars in Vehicles.list (remote: true, driver 'remote', no local physics,
+  infinite mass in collisions). Parked cars are seeded (parkIdx), so key
+  pN is the same car everywhere. Attacker detects the hit, victim applies
+  it and reports its death; server keeps kills / deaths and the clock.
+  Online: cheats off (Cheats.setEnabled), pause doesn't stop the sim
+  (Input.setSuppressed).
+- server/server.js: zero-dependency HTTP + RFC 6455 WebSocket. Serves only
+  index.html, style.css, js/*.js, docs/images; WebSocket at /ws; rooms of
+  CFG.MP.MAX_PLAYERS; sanitises every message; rate limits; idle and
+  hello timeouts (browser pongs to the server's pings keep hidden tabs
+  connected).
+- Existing bugs fixed on the way: Player.p.x/y not following the car while
+  driving (markers, checkpoints, garage and police sight used a stale
+  spot); gamepad A toggled the car every frame while held; gamepad B left
+  the handbrake stuck; gamepad triggers ignored; Police.reset() removed a
+  police car the player was driving; edge presses lost on frames that ran
+  no simulation step; a key held when the cheat console opened stayed
+  down (Input.releaseAll).
+
 ## Known bugs
 
-- None open. (Test suite: 82/82 passing as of this update.)
+- None open. (Test suite: 95/95 passing as of this update.)
 
 ## Verification status
+
+- 2026-12-24 (multiplayer): node test/logic.test.js 95 passed, 0 failed.
+  Headless Chrome (CDP, one browser per client) against
+  node server/server.js: title menu (Split Screen / Online), split screen
+  (two views, tags, radars, P2 punch, pause, quit to title), online with two
+  clients (see each other, punch -> 86 hp, wasted + kill feed + scores,
+  chat, parked car p3 driven as a proxy on the other screen, Tab board,
+  leave), zero JS errors. GPU (ANGLE/Metal, M1 Max) 1280x720: single 16.7
+  ms, split 16.7 ms (p95 17.0), split at night 16.7 ms (p95 17.4).
 
 - 2026-12-24 (phase 16): node --check clean on all js files; node
   test/logic.test.js 82 passed, 0 failed. Headless Chrome screenshots at
@@ -277,3 +336,46 @@ Bugs fixed in this phase:
   25+ sim-seconds with zero NaN entities; day/night cycle advances.
   Note: headless tabs freeze requestAnimationFrame; verified via the
   Game._frame(dt) debug hook (documented in game.js).
+
+## Bali map (2026-12-24)
+
+- World.generate now builds a stylised Bali (224x204 tiles). It replaces the
+  old city; World.SAND_Y / WATER_Y / BRIDGE_X are gone.
+- Coastline: lon/lat points warped to tiles -> signed distance to the shore
+  at every tile corner (getShore, shoreDist; > 0 inland). Beach profile,
+  water depth, foam and sea-bed colour all come from it (Ground.shoreH, the
+  uShore R16F texture in the water shader; keep both profiles in step).
+- New tiles: MOUNT (solid, height from World.mountainAt), PADDY (walkable).
+  New lot kinds: temple, runway. Thin walls smaller than a tile are listed
+  by World.wallsAt and used by the player, cars and isSolidPx.
+- Multiplayer protocol is 2, because the map differs from protocol 1.
+- Bug fixed: pow() of a negative in the mission-marker shader (MSAA
+  extrapolation) gave NaN pixels that bloom spread into black squares.
+- Bug fixed: hydrants, bins and street trees were never placed (the
+  "away from corners" test could not be true on any sidewalk tile).
+- Checked: test/logic.test.js 97 passed; headless Chrome (Metal), 60 fps at
+  1280x720: title shots, Kuta, Agung, Tanah Lot, bridge, airport, big map,
+  split screen, two online clients.
+
+## Phase 21 - Blender models
+
+- tools/blender: people.py + buildings.py -> npz -> pack.py -> js/meshes.js
+  (3.7 MB, base64, so index.html still works from file://). Do not edit it by
+  hand; run build.sh.
+- People: pieces per sex and LOD (0/1/2), up to 3 bones per vertex, skinned on
+  the CPU in Dyn.skin. Gait and IK are unchanged. LOD distances 170/620
+  (pedestrians) and 230/800 (players). A look is a list of pieces (wardrobe()).
+- Buildings: City3D collects res.kit[part] = 12 floats per instance (x y z
+  scale, cos sin pitch length, r g b seed). render.js drawKit culls and draws
+  them instanced, LOD1 beyond 640 and in the shadow pass. Lots with styles
+  other than house/deco/concrete still use the old facade textures.
+- Shader ids: 17 window, 19 plaster, 20 brick, 21 skin, 22 cloth, 23 eyes,
+  24 hair, 25 wood, 26 shop interior.
+- Unreal: tools/unreal/export.js -> glTF + scene.json, import.py -> /Game/Neon
+  and /Game/Maps/Bali. Export textures (Import/textures) were dumped once from
+  the running game; export.js does not make them.
+- Unreal: Nanite is off for all meshes (it dropped the palm leaves). Pictures:
+  tools/unreal/shot.py in -game -RenderOffscreen; a scene capture in a
+  commandlet has no sky light, so shadows come out black.
+- Pitfall: with rendering on and no Xcode Metal Toolchain, UnrealEditor-Cmd
+  quits early with exit code 0. Check the log for "NEON DONE".

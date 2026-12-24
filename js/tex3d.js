@@ -375,8 +375,8 @@ var Tex3D = (function () {
 
   var SIGN_ROWS = 16;
   function buildSigns() {
-    var names = ['PALMS', 'CORAL', 'AZURE', 'SUNSET', 'MARLIN', 'FLAMINGO', 'LAGUNA',
-                 'BREAKERS', 'TIDES', 'OCEANA', 'PELICAN', 'MAREA', 'SEABREEZE', 'COLONY', 'HOTEL', 'MOTEL'];
+    var names = ['MELATI', 'KAMBOJA', 'SEGARA', 'SURYA', 'CANDRA', 'JEPUN', 'OMBAK',
+                 'TIRTA', 'PADI', 'RATNA', 'SANTI', 'DEWATA', 'TERATAI', 'KELAPA'];
     var c = Gfx.canvas(1024, 64 * SIGN_ROWS), x = c.getContext('2d');
     api.signUV = {};
     x.textAlign = 'center'; x.textBaseline = 'middle';

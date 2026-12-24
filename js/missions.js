@@ -222,8 +222,18 @@ var Missions = (function () {
     return 'All missions complete - free roam';
   }
 
+  // Split screen: either player can start a job, hit a checkpoint or deliver the car.
+  function crew(G) { return G.players && G.players.length ? G.players : [G.player]; }
+  function anyNear(G, x, y, r) {
+    var L = crew(G);
+    for (var i = 0; i < L.length; i++) {
+      var p = L[i];
+      if (p && !p.frozen && p.hp > 0 && U.dist2(p.x, p.y, x, y) < r * r) return true;
+    }
+    return false;
+  }
+
   api.update = function (dt, G) {
-    var player = G.player;
     markers.length = 0;
 
     if (state === 'done') return;
@@ -232,7 +242,7 @@ var Missions = (function () {
       if (api.allDone()) return;
       var s = starts[unlocked];
       markers.push({ x: s.x, y: s.y, r: 46, color: '#00e5ff' });
-      if (U.dist2(player.x, player.y, s.x, s.y) < 46 * 46) {
+      if (anyNear(G, s.x, s.y, 46)) {
         dwellT += dt;
         if (dwellT > 0.6) begin(unlocked, G);
       } else {
@@ -248,7 +258,7 @@ var Missions = (function () {
     if (def.kind === 'checkpoints') {
       var cp = active.cps[active.cpIndex];
       if (cp) {
-        if (U.dist2(player.x, player.y, cp.x, cp.y) < 46 * 46) {
+        if (anyNear(G, cp.x, cp.y, 46)) {
           active.cpIndex++;
           if (typeof AudioSys !== 'undefined' && AudioSys.pickup) AudioSys.pickup();
           if (active.cpIndex >= def.n) { finish(true); return; }
@@ -285,11 +295,12 @@ var Missions = (function () {
       if (!mc || !mc.active || mc.hp <= 0) { finish(false); return; }
       markers.push({ x: mc.x, y: mc.y, r: 40, color: '#ff2d95' });
       markers.push({ x: active.garage.x, y: active.garage.y, r: 46, color: '#39ff14' });
-      if (player.inCar === mc &&
-          U.dist2(player.x, player.y, active.garage.x, active.garage.y) < 70 * 70) {
-        finish(true);
-        return;
+      var L = crew(G), delivered = false;
+      for (i = 0; i < L.length; i++) {
+        if (L[i] && L[i].inCar === mc &&
+            U.dist2(L[i].x, L[i].y, active.garage.x, active.garage.y) < 70 * 70) delivered = true;
       }
+      if (delivered) { finish(true); return; }
       active.t -= dt;
       if (active.t <= 0) { finish(false); return; }
       return;

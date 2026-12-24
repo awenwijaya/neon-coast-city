@@ -33,16 +33,16 @@ var Ground = (function () {
 
   /* ---------------- heights ---------------- */
 
-  // Beach profile along z (world y): flat sand, then a slope under the sea.
-  function sandH(z) {
-    var Zs = World.WATER_Y * TILE;
-    if (z < Zs - 96) return CURB;
-    if (z < Zs) { var t = (z - (Zs - 96)) / 96; return CURB - (CURB + 3) * t * t; }
-    return Math.max(-26, -3 - (z - Zs) * 0.12);
+  // Beach profile by distance to the shore (d > 0 inland, < 0 at sea).
+  function shoreH(d) {
+    if (d >= 96) return CURB;
+    if (d >= 0) { var t = 1 - d / 96; return CURB - (CURB + 3) * t * t; }
+    return Math.max(-26, -3 + d * 0.12);
   }
-  api.sandH = sandH;
+  api.shoreH = shoreH;
+  api.sandAt = function (x, y) { return shoreH(World.shoreDist(x, y)); };
 
-  // Base height of a tile (sand / sea use sandH per corner instead).
+  // Base height of a tile (sand / sea use the shore distance per corner instead).
   function tileH(t) {
     if (t === T.ROAD || t === T.BRIDGE) return 0;
     return CURB;
@@ -54,7 +54,8 @@ var Ground = (function () {
   api.heightAt = function (x, y) {
     if (!T) T = World.T;
     var t = World.tileAtPx(x, y);
-    if (t === T.SAND || t === T.WATER) return Math.max(sandH(y), WATER_LEVEL);
+    if (t === T.SAND || t === T.WATER) return Math.max(api.sandAt(x, y), WATER_LEVEL);
+    if (t === T.MOUNT) return CURB + World.mountainAt(x, y);
     return tileH(t);
   };
 
@@ -66,9 +67,9 @@ var Ground = (function () {
     buckets = {};
     S = api.scenery = { palms: [], trees: [], lamps: [], umbrellas: [], huts: [], dumpsters: [],
                         benches: [], fountains: [], hedges: [], hydrants: [], bins: [], signals: [],
-                        planters: [], towels: [] };
+                        planters: [], towels: [], penjors: [], temples: [], flags: [] };
     var W = World.getWidth(), H = World.getHeight(), tiles = World.getTiles();
-    var P = World.ROAD_PERIOD, SY = World.SAND_Y, BX = World.BRIDGE_X, WY = World.WATER_Y;
+    var P = World.ROAD_PERIOD;
     var lots = World.getLots();
     var i, tx, ty;
     for (i = 0; i < lots.length; i++) addLot(lots[i]);
@@ -99,39 +100,48 @@ var Ground = (function () {
           }
           if (lamp) { lamp.hx = lamp.x + lamp.ax * 22; lamp.hy = lamp.y + lamp.ay * 22; S.lamps.push(lamp); }
           var nearRoad = roadSide(tx, ty);
+          var alongR = nearRoad && nearRoad[0] ? ry : rx, midBlock = alongR > 2 && alongR < P - 1;   // away from the corners
           var hv = h(tx, ty, 21);
-          if (!lamp && nearRoad && rx > 2 && rx < P - 1 && ry > 2 && ry < P - 1) {
+          if (!lamp && nearRoad && midBlock) {
             if (hv < 0.035) S.hydrants.push({ x: px + 16 + nearRoad[0] * 10, y: py + 16 + nearRoad[1] * 10 });
             else if (hv > 0.955) S.bins.push({ x: px + 16 + nearRoad[0] * 9, y: py + 16 + nearRoad[1] * 9, r: h(tx, ty, 22) * 6.283 });
           }
-          // palms along Ocean Drive and the bridge avenue
-          if (ty === SY - 3 && tx % 4 === 1 && rx > 2 && rx < P - 1) palm(px + 16, py + 24);
-          if ((tx === BX - 1 || tx === BX + 2) && ty % 4 === 0 && ry > 2 && ry < P - 1) palm(tx === BX - 1 ? px + 24 : px + 8, py + 16);
+          // penjor: the curved bamboo poles arching over village roads
+          if (!lamp && nearRoad && midBlock) {
+            var pd = World.districtAt(tx, ty);
+            if (alongR % 4 === 0 && h(tx, ty, 51) < (pd === 'desa' ? 0.8 : (pd === 'sawah' ? 0.12 : 0.22))) {
+              S.penjors.push({ x: px + 16 + nearRoad[0] * 11, y: py + 16 + nearRoad[1] * 11, r: Math.atan2(nearRoad[1], nearRoad[0]) });
+            }
+          }
           // street trees in the leafy districts
-          if (!lamp && nearRoad && rx > 2 && rx < P - 1 && ry > 2 && ry < P - 1 && (tx + ty) % 3 === 0) {
+          if (!lamp && nearRoad && midBlock && (tx + ty) % 3 === 0) {
             var d = districtAt(tx, ty);
-            if (d === 'residential' && h(tx, ty, 23) < 0.75) tree(px + 16 - nearRoad[0] * 4, py + 16 - nearRoad[1] * 4, 0.7 + h(tx, ty, 24) * 0.3);
+            if ((d === 'residential' || d === 'desa') && h(tx, ty, 23) < 0.6) tree(px + 16 - nearRoad[0] * 4, py + 16 - nearRoad[1] * 4, 0.7 + h(tx, ty, 24) * 0.3);
             else if ((d === 'midtown' || d === 'beach') && h(tx, ty, 23) < 0.35) palm(px + 16 - nearRoad[0] * 4, py + 16 - nearRoad[1] * 4, 0.85);
           }
         }
-        if (t === T.SAND && ty === SY && tx % 3 === 0 && Math.abs(tx - BX - 0.5) > 3) palm(px + 16, py + 14 + h(tx, ty, 9) * 10, 1.1);
+        // coconut palms: along the back of the beaches and scattered over the countryside
+        if (t === T.SAND && h(tx, ty, 9) < 0.4 && World.shoreDist(px + 16, py + 16) > 78) palm(px + 16, py + 14 + h(tx, ty, 9) * 10, 1.1);
+        if (t === T.PARK && h(tx, ty, 33) < 0.1) palm(px + 16, py + 16, 1);
+        if (t === T.PADDY && h(tx, ty, 33) < 0.016) palm(px + 16, py + 16, 1);
         if (t === T.SAND) sandScenery(tx, ty, px, py);
         if (t === T.GRASS && !World.lotAt(tx, ty) && h(tx, ty, 41) < 0.09) {
           S.dumpsters.push({ x: px + 15, y: py + 10, c: h(tx, ty, 41) < 0.045 ? '#2f6b45' : '#2d4a7a', r: h(tx, ty, 42) < 0.5 ? 0 : Math.PI / 2 });
         }
         if (t === T.BRIDGE && ty % 5 === 0) {
-          var bw = tx === BX;
+          var bw = tx % P === 0;
           S.lamps.push({ x: bw ? px - 2 : px + TILE + 2, y: py + 16, ax: bw ? 1 : -1, ay: 0, hx: bw ? px + 20 : px + TILE - 20, hy: py + 16, bridge: true });
         }
       }
     }
     // signals at intersections (two diagonal corners each)
-    for (var ky = 1; ky * P < SY; ky++) {
-      for (var kx = 0; kx * P < W; kx++) {
-        var ix = kx * P * TILE, iy = ky * P * TILE;
-        if (World.tileAt(kx * P - 1, ky * P - 1) === T.SIDEWALK) S.signals.push({ x: ix - 5, y: iy - 5, dx: 1, dy: -1 });
-        if (World.tileAt(kx * P + 2, ky * P + 2) === T.SIDEWALK) S.signals.push({ x: ix + 2 * TILE + 5, y: iy + 2 * TILE + 5, dx: -1, dy: 1 });
-      }
+    var nd = World.getNodes(), ad = World.getAdj();
+    for (i = 0; i < nd.length; i++) {
+      var kx = nd[i].kx, ky = nd[i].ky, town = World.districtAt(kx * P, ky * P);
+      if (ad[i].length < 3 || town === 'sawah' || town === 'desa') continue;
+      var ix = kx * P * TILE, iy = ky * P * TILE;
+      if (World.tileAt(kx * P - 1, ky * P - 1) === T.SIDEWALK) S.signals.push({ x: ix - 5, y: iy - 5, dx: 1, dy: -1 });
+      if (World.tileAt(kx * P + 2, ky * P + 2) === T.SIDEWALK) S.signals.push({ x: ix + 2 * TILE + 5, y: iy + 2 * TILE + 5, dx: -1, dy: 1 });
     }
     // lot furniture (plazas, gardens)
     for (i = 0; i < lots.length; i++) lotLayout(lots[i], palm, tree);
@@ -156,50 +166,43 @@ var Ground = (function () {
     return null;
   }
 
-  function districtAt(tx, ty) {
-    var n = World.getDistrictName(tx * TILE, ty * TILE);
-    if (n === 'PALM HEIGHTS') return 'residential';
-    if (n === 'MIDTOWN') return 'midtown';
-    if (n === 'OCEAN DRIVE') return 'beach';
-    if (n === 'DOWNTOWN') return 'downtown';
-    return 'other';
-  }
+  function districtAt(tx, ty) { return World.districtAt(tx, ty); }
 
   function sandScenery(tx, ty, px, py) {
-    var hv = h(tx, ty, 31);
-    var SYt = World.SAND_Y, BX = World.BRIDGE_X;
-    if (ty <= SYt + 3 && ty > SYt && hv < 0.075 && Math.abs(tx - BX - 0.5) > 3) {
+    var hv = h(tx, ty, 31), d = World.shoreDist(px + 16, py + 16), k = World.districtAt(tx, ty);
+    if (d < 40 || d > 90) return;
+    if (hv < (k === 'beach' ? 0.2 : 0.03)) {
       var r = U.makeRNG(Math.floor(hv * 1e9));
       var ux = px + 8 + r() * 16, uy = py + 8 + r() * 16;
       var tc = ['#e63946', '#1d78b5', '#f4d35e', '#2a9d8f', '#ff8fab', '#ffffff'];
-      for (var k = 0; k < 2; k++) {
-        if (r() < 0.6) S.towels.push({ x: ux + 7 + k * 9, y: uy - 4, c: tc[Math.floor(r() * tc.length)], stripe: r() < 0.5 });
+      for (var n = 0; n < 2; n++) {
+        if (r() < 0.6) S.towels.push({ x: ux + 7 + n * 9, y: uy - 4, c: tc[Math.floor(r() * tc.length)], stripe: r() < 0.5 });
       }
       var cols = [['#ffffff', '#e63946'], ['#ffffff', '#1d78b5'], ['#f4d35e', '#ffffff'], ['#ffffff', '#2a9d8f'], ['#ff8fab', '#ffffff']];
       S.umbrellas.push({ x: ux, y: uy, r: 16, c: cols[Math.floor(r() * cols.length)], tilt: (r() - 0.5) * 0.3 });
-    }
-    if (ty === SYt + 1 && (tx === 38 || tx === 104 || tx === 132)) S.huts.push({ x: px + 16, y: py + 14 });
+    } else if (k === 'beach' && hv > 0.985) S.huts.push({ x: px + 16, y: py + 14 });
   }
 
   function parkBlocks() {
-    var P = World.ROAD_PERIOD, out = [];
-    for (var by = 1; by <= 2; by++) {
-      for (var bx = 2; bx <= 3; bx++) {
-        var X0 = (bx * P + 2) * TILE, Y0 = (by * P + 2) * TILE, Sz = (P - 2) * TILE;
-        out.push({ X0: X0, Y0: Y0, s: Sz, mx: X0 + Sz / 2, my: Y0 + Sz / 2, fountain: bx === 2 && by === 1 });
-      }
+    var P = World.ROAD_PERIOD, out = [], L = World.getParks();
+    for (var i = 0; i < L.length; i++) {
+      var X0 = (L[i].bx * P + 2) * TILE, Y0 = (L[i].by * P + 2) * TILE, Sz = (P - 2) * TILE;
+      out.push({ X0: X0, Y0: Y0, s: Sz, mx: X0 + Sz / 2, my: Y0 + Sz / 2, fountain: i === 0 });
     }
     return out;
   }
 
   // Deterministic layout of an open lot; the painter and the 3D builder share it.
   function lotLayout(lot, palm, tree) {
-    if (lot.kind === 'building') return;
+    if (lot.kind === 'building' || lot.kind === 'runway') return;
     var X0 = lot.x0 * TILE, Y0 = lot.y0 * TILE, X1 = lot.x1 * TILE, Y1 = lot.y1 * TILE;
     var w = X1 - X0, hh = Y1 - Y0;
     var r = U.makeRNG((lot.seed ^ 0x77) >>> 0);
     var g = lot._g = { stains: [] };
-    if (lot.kind === 'parking') {
+    if (lot.kind === 'temple') {
+      S.temples.push(lot);
+      for (var fp = 0; fp < 2; fp++) if (r() < 0.8) { var qa = fp ? X1 - 18 : X0 + 18; (r() < 0.5 ? palm : tree)(qa, Y0 + 18, 0.8); }
+    } else if (lot.kind === 'parking') {
       for (var o = 0; o < 4; o++) g.stains.push([X0 + 20 + r() * (w - 40), Y0 + 20 + r() * (hh - 40), 5 + r() * 5, r() * 3]);
     } else if (lot.kind === 'plaza') {
       if (w >= 128 && hh >= 128 && r() < 0.6) {
@@ -265,7 +268,7 @@ var Ground = (function () {
     var W = World.getWidth(), H = World.getHeight();
     var tx0 = Math.max(0, Math.floor(X / TILE) - 1), ty0 = Math.max(0, Math.floor(Y / TILE) - 1);
     var tx1 = Math.min(W - 1, Math.floor((X + Wd) / TILE)), ty1 = Math.min(H - 1, Math.floor((Y + Ht) / TILE));
-    var P = World.ROAD_PERIOD, WY = World.WATER_Y * TILE, SYp = World.SAND_Y * TILE;
+    var P = World.ROAD_PERIOD;
     var pat = Gfx.pat, tx, ty, t, px, py;
 
     // --- pass A: base materials ---
@@ -277,13 +280,15 @@ var Ground = (function () {
           case T.ROAD: case T.BRIDGE: fs = pat.asphalt; break;
           case T.SIDEWALK: fs = pat.concrete; break;
           case T.SAND: case T.WATER: fs = pat.sand; break;
-          case T.PARK: case T.TREE: fs = pat.grass; break;
+          case T.PARK: case T.TREE: case T.MOUNT: fs = pat.grass; break;
+          case T.PADDY: fs = '#5f8f3a'; break;
           case T.BUILDING: fs = pat.concrete; break;
           default: {
             var lot = World.lotAt(tx, ty);
             if (!lot) fs = pat.alley;
             else if (lot.kind === 'parking') fs = pat.lot;
-            else if (lot.kind === 'plaza') fs = pat.pavers;
+            else if (lot.kind === 'plaza' || lot.kind === 'temple') fs = pat.pavers;
+            else if (lot.kind === 'runway') fs = pat.asphalt;
             else fs = pat.grass;
           }
         }
@@ -291,29 +296,28 @@ var Ground = (function () {
         if (t === T.PARK || t === T.TREE) { x.fillStyle = 'rgba(20,70,10,0.08)'; x.fillRect(px, py, TILE, TILE); }
       }
     }
-    // wet sand and the sea bed (seen through the shallow water)
-    if (WY + 260 > Y && WY - 120 < Y + Ht) {
-      var wg = x.createLinearGradient(0, WY - 110, 0, WY + 230);
-      wg.addColorStop(0, 'rgba(110,90,60,0)');
-      wg.addColorStop(0.2, 'rgba(110,90,60,0.25)');
-      wg.addColorStop(0.32, 'rgba(96,82,58,0.5)');
-      wg.addColorStop(0.55, 'rgba(70,96,86,0.6)');
-      wg.addColorStop(1, 'rgba(30,70,80,0.85)');
-      x.fillStyle = wg; x.fillRect(X, WY - 110, Wd, 340);
-      // bridge deck stays asphalt over the water
-      for (ty = Math.max(ty0, World.SAND_Y); ty <= ty1; ty++) {
-        for (tx = tx0; tx <= tx1; tx++) {
-          if (tileType(tx, ty) === T.BRIDGE) { x.fillStyle = pat.asphalt; x.fillRect(tx * TILE, ty * TILE, TILE, TILE); }
+    // wet sand and the sea bed (seen through the shallow water), by distance to the shore
+    var ST = detail ? 8 : 32;
+    for (ty = ty0; ty <= ty1; ty++) {
+      for (tx = tx0; tx <= tx1; tx++) {
+        t = tileType(tx, ty);
+        if (t !== T.SAND && t !== T.WATER) continue;
+        for (var oy = 0; oy < TILE; oy += ST) for (var ox = 0; ox < TILE; ox += ST) {
+          var dd = World.shoreDist(tx * TILE + ox + ST / 2, ty * TILE + oy + ST / 2);
+          if (dd > 100) continue;
+          var a = dd > 0 ? 0.5 * (1 - dd / 100) : Math.min(0.85, 0.5 - dd * 0.002), m = U.clamp(-dd / 200, 0, 1);
+          x.fillStyle = 'rgba(' + Math.round(96 - 66 * m) + ',' + Math.round(82 - 12 * m) + ',' + Math.round(58 + 22 * m) + ',' + a.toFixed(3) + ')';
+          x.fillRect(tx * TILE + ox, ty * TILE + oy, ST, ST);
         }
       }
     }
-
     // --- pass B: per-tile details ---
     for (ty = ty0; ty <= ty1; ty++) {
       for (tx = tx0; tx <= tx1; tx++) {
         t = tileType(tx, ty); px = tx * TILE; py = ty * TILE;
         if (t === T.ROAD) roadDetails(x, tx, ty, px, py, P);
-        else if (t === T.BRIDGE) bridgeDetails(x, tx, ty, px, py, WY);
+        else if (t === T.BRIDGE) bridgeDetails(x, tx, ty, px, py);
+        else if (t === T.PADDY) paddyDetails(x, tx, ty, px, py, detail);
         else if (!detail) continue;
         else if (t === T.SIDEWALK) sidewalkDetails(x, tx, ty, px, py);
         else if (t === T.SAND) sandDetails(x, tx, ty, px, py);
@@ -436,10 +440,24 @@ var Ground = (function () {
     }
   }
 
-  function bridgeDetails(x, tx, ty, px, py, WY) {
-    var BX = World.BRIDGE_X;
-    var overWater = py >= WY;
-    if (tx === BX) {
+  // Rice: each field is one growth stage (flooded, young, green, ripe) behind earth bunds.
+  var RICE = ['#7f9a86', '#7fae45', '#5c9c34', '#4f8f30', '#6aa53a', '#b9a94a'];
+  function paddyDetails(x, tx, ty, px, py, detail) {
+    var fx = Math.floor(tx / 3), fy = Math.floor((ty + (fx % 2)) / 2), v = Math.floor(Gfx.hash(fx, fy, 61) * RICE.length);
+    x.fillStyle = RICE[v]; x.fillRect(px, py, TILE, TILE);
+    if (detail) {
+      x.fillStyle = v === 0 ? 'rgba(70,120,40,0.55)' : 'rgba(20,50,0,0.22)';
+      for (var r = 2; r < TILE; r += 4) x.fillRect(px, py + r, TILE, v === 0 ? 0.8 : 1.6);        // planted rows
+      if (v === 0) { x.fillStyle = 'rgba(190,215,225,0.35)'; x.fillRect(px, py, TILE, TILE); }
+    }
+    x.fillStyle = '#6f6a3c';
+    if (tx % 3 === 0) x.fillRect(px, py, 3, TILE);
+    if ((ty + (fx % 2)) % 2 === 0) x.fillRect(px, py, TILE, 3);
+  }
+
+  function bridgeDetails(x, tx, ty, px, py) {
+    var overWater = World.shoreDist(px, py) < 0;
+    if (tx % World.ROAD_PERIOD === 0) {
       x.fillStyle = '#e9c046';
       x.fillRect(px + TILE - 3.2, py, 1.8, TILE);
       x.fillStyle = 'rgba(240,240,236,0.9)'; x.fillRect(px + 6, py, 1.5, TILE);
@@ -457,7 +475,7 @@ var Ground = (function () {
 
   function sandDetails(x, tx, ty, px, py) {
     var hv = Gfx.hash(tx, ty, 31);
-    if (hv > 0.97 && ty < World.WATER_Y - 2) { // footprints
+    if (hv > 0.97 && World.shoreDist(px, py) > 40) { // footprints
       x.fillStyle = 'rgba(120,100,70,0.18)';
       for (var f = 0; f < 5; f++) { x.beginPath(); x.ellipse(px + 6 + f * 5, py + 10 + (f % 2) * 5, 1.4, 2.2, 0.3, 0, 6.283); x.fill(); }
     }
@@ -471,6 +489,7 @@ var Ground = (function () {
   }
 
   function lotGround(x, lot) {
+    if (lot.kind === 'runway') { runwayGround(x, lot); return; }
     if (lot.kind === 'building' || !lot._g) return;
     var X0 = lot.x0 * TILE, Y0 = lot.y0 * TILE, X1 = lot.x1 * TILE, Y1 = lot.y1 * TILE;
     var w = X1 - X0, hh = Y1 - Y0, g = lot._g, i;
@@ -488,6 +507,8 @@ var Ground = (function () {
         x.fillStyle = 'rgba(0,0,0,0.12)';
         x.beginPath(); x.ellipse(st[0], st[1], st[2], 3, st[3], 0, 6.283); x.fill();
       }
+    } else if (lot.kind === 'temple') {
+      x.fillStyle = 'rgba(90,60,45,0.18)'; x.fillRect(X0, Y0, w, hh);
     } else if (lot.kind === 'plaza') {
       x.strokeStyle = 'rgba(70,55,40,0.35)'; x.lineWidth = 1; x.strokeRect(X0 + 0.5, Y0 + 0.5, w - 1, hh - 1);
       if (g.fountain) {
@@ -510,11 +531,22 @@ var Ground = (function () {
     }
   }
 
+  function runwayGround(x, lot) {
+    var X0 = lot.x0 * TILE, Y0 = lot.y0 * TILE, X1 = lot.x1 * TILE - TILE, Y1 = lot.y1 * TILE, my = (Y0 + Y1) / 2, i;
+    x.fillStyle = 'rgba(245,245,240,0.92)';
+    x.fillRect(X0 + 10, Y0 + 10, X1 - X0 - 20, 2.5); x.fillRect(X0 + 10, Y1 - 12.5, X1 - X0 - 20, 2.5);
+    for (i = X0 + 150; i < X1 - 70; i += 60) x.fillRect(i, my - 1.5, 32, 3);
+    for (i = 0; i < 8; i++) x.fillRect(X0 + 22, Y0 + 22 + i * 20, 46, 9);
+    x.save(); x.translate(X0 + 105, my); x.rotate(Math.PI / 2);
+    x.font = '700 46px sans-serif'; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText('09', 0, 0);
+    x.restore();
+  }
+
   function parkGround(x, AX, AY, AW, AH) {
-    var P = World.ROAD_PERIOD;
-    for (var by = 1; by <= 2; by++) {
-      for (var bx = 2; bx <= 3; bx++) {
-        var X0 = (bx * P + 2) * TILE, Y0 = (by * P + 2) * TILE, Sz = (P - 2) * TILE;
+    var L = parkBlocks();
+    for (var pi = 0; pi < L.length; pi++) {
+      {
+        var X0 = L[pi].X0, Y0 = L[pi].Y0, Sz = L[pi].s;
         if (X0 > AX + AW + 20 || X0 + Sz < AX - 20 || Y0 > AY + AH + 20 || Y0 + Sz < AY - 20) continue;
         var mx = X0 + Sz / 2, my = Y0 + Sz / 2;
         x.lineCap = 'round'; x.lineJoin = 'round';
@@ -530,7 +562,7 @@ var Ground = (function () {
           x.stroke();
         }
         x.fillStyle = '#d8ccb0'; x.beginPath(); x.arc(mx, my, 30, 0, 6.283); x.fill();
-        if (bx === 2 && by === 1) {
+        if (L[pi].fountain) {
           x.fillStyle = '#cfc8b8'; x.beginPath(); x.arc(mx, my, 22, 0, 6.283); x.fill();
           var g = x.createRadialGradient(mx, my, 0, mx, my, 18);
           g.addColorStop(0, '#9be7ee'); g.addColorStop(1, '#2b9fc2');

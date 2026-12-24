@@ -5,7 +5,7 @@
    All codes are original to this game. */
 var Cheats = (function () {
   var api = {};
-  var open = false, box = null, input = null, G = null;
+  var open = false, box = null, input = null, G = null, enabled = true;
   var hist = [];
   api.god = false;
   api.timeScale = 1;
@@ -97,8 +97,8 @@ var Cheats = (function () {
       api.timeScale = api.timeScale > 1 ? 1 : 12;
       return 'Time warp ' + (api.timeScale > 1 ? 'ON' : 'OFF');
     } },
-    BEACHDAY: { d: 'teleport to the beach', f: function () { teleport(54 * CFG.TILE, 144 * CFG.TILE); return 'Welcome to Sunrise Beach'; } },
-    DOWNTOWN: { d: 'teleport downtown', f: function () { teleport(85 * CFG.TILE, 63 * CFG.TILE); return 'Welcome downtown'; } },
+    BEACHDAY: { d: 'teleport to the beach', f: function () { var s = World.getSpawn(); teleport(s.x - 7.5 * CFG.TILE, s.y); return 'Welcome to Kuta beach'; } },
+    DOWNTOWN: { d: 'teleport downtown', f: function () { var c = World.getHospital(); teleport(c.x, c.y); return 'Welcome to Denpasar'; } },
     CHEATLIST: { d: 'show every code', f: function () { return api.list().map(function (c) { return c[0]; }).join('  '); } }
   };
 
@@ -145,6 +145,7 @@ var Cheats = (function () {
     build();
     if (!box) return;
     open = true;
+    if (typeof Input !== 'undefined' && Input.releaseAll) Input.releaseAll();
     box.className = '';
     input.value = '';
     if (document.pointerLockElement && document.exitPointerLock) document.exitPointerLock();
@@ -162,11 +163,13 @@ var Cheats = (function () {
     G = game;
     if (typeof window === 'undefined' || !window.addEventListener) return;
     window.addEventListener('keydown', function (e) {
-      if (open || !G || G.state !== 'playing') return;
+      if (open || !enabled || !G || G.state !== 'playing') return;
       if (e.code === 'Backquote' || e.code === 'KeyT') { e.preventDefault(); openBox(); }
     });
   };
   api.isOpen = function () { return open; };
+  // Online play turns the console off (codes would only change your own screen, unfairly).
+  api.setEnabled = function (on) { enabled = !!on; if (!enabled && open) close(); };
   api.update = function () {};
 
   return api;

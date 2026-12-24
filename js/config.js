@@ -2,8 +2,8 @@
 /* NEON COAST CITY - global configuration constants. No modules, global CFG. */
 var CFG = {
   TILE: 32,
-  WORLD_W: 160,
-  WORLD_H: 160,
+  WORLD_W: 224,
+  WORLD_H: 204,
   SEED: 20261216,
 
   // Day/night: seconds for one full day cycle.
@@ -69,6 +69,23 @@ var CFG = {
   CAM: { LERP: 0.09, ZOOM_BASE: 1.0, ZOOM_MIN: 0.74 },
 
   MISSION_CASH: [250, 400, 600, 850, 1100],
+
+  // Multiplayer (split screen + online). server/server.js reads these too.
+  MP: {
+    PROTO: 2,              // bump when the wire format changes
+    PORT: 8080,            // default server port
+    SEND_HZ: 20,           // player state updates per second
+    INTERP_MS: 120,        // other players are drawn this far in the past (smooths jitter)
+    MAX_PLAYERS: 16,       // per room
+    PUNCH_DAMAGE: 14,      // player vs player
+    CAR_HIT_SPEED: 60,     // a car this fast knocks a player down
+    CAR_HIT_MIN: 18,
+    CAR_HIT_MAX: 95,
+    SPLIT_COLORS: ['#1fa3a8', '#ff4f8b'],
+    COLORS: ['#1fa3a8', '#ff4f8b', '#ffc857', '#8f6bff', '#39d353', '#ff7a29', '#29b6ff', '#f2f2f2',
+             '#e63946', '#a0e426', '#ff9ec4', '#c08552', '#5ee7ff', '#b4a7ff', '#ffd27a', '#9aa7b5'],
+    PREFS_KEY: 'ncc_mp_v1' // last name / server / room
+  },
 
   SAVE_KEY: '***',
   FIXED_DT: 1 / 60,

@@ -7,6 +7,10 @@
         one low-res map beyond), cars, people, water, decals, markers,
         particles and light glows
      3. bloom (3 blurred mips) + ACES tone map + grade + vignette
+   Split screen: passes 1-2 run once per view into its own part of the frame
+   (each with its camera, frustum, ground chunks and lights); people and car
+   poses are built once, bloom runs once and the composite runs per view (so
+   each half has its own vignette, hurt flash and desaturation).
    Nothing touches WebGL or the DOM until init(). */
 var Render = (function () {
   var api = {};
@@ -20,7 +24,7 @@ var Render = (function () {
   var dynP = null, dynGL = null, sprGL = null, decGL = null;
   var lights = null;
   var SHADOW = 2048;
-  var ww = 5120, wh = 5120, Zs = 4736;
+  var ww = 7168, wh = 6528, shoreTex = null;
   var M = {};
   var frameMs = 16, slowT = 0, fastT = 0, graceT = 4, capScale = 1, capT = 0;
   var NEAR_FADE = 26, DYN_MAX = 160000, cpuMs = 0;
@@ -218,7 +222,7 @@ var Render = (function () {
     for (var t = 0; t < I.length; t += 3) {
       var a = I[t] * 12, b = I[t + 1] * 12, c = I[t + 2] * 12;
       var cx = (v[a] + v[b] + v[c]) / 3, cz = (v[a + 2] + v[b + 2] + v[c + 2]) / 3;
-      var sx = Math.max(-2, Math.min(6, Math.floor(cx / S))), sz = Math.max(-2, Math.min(6, Math.floor(cz / S)));
+      var sx = Math.max(-2, Math.min(8, Math.floor(cx / S))), sz = Math.max(-2, Math.min(8, Math.floor(cz / S)));
       var key = (sx + 2) * 16 + (sz + 2);
       var bk = buckets[key];
       if (!bk) { bk = buckets[key] = { idx: [], min: [1e9, 1e9, 1e9], max: [-1e9, -1e9, -1e9] }; keys.push(key); }
@@ -260,6 +264,9 @@ var Render = (function () {
     return { mode: 0, tex: TX.white, cull: false, fade: true };     // 'plain' street furniture
   }
 
+  // small ornaments are not drawn beyond these distances
+  var KIT_FAR = { ridge: 2600, eave: 1500, celedu: 2200, band: 2600, dish: 1400, acBig: 1800, coping: 2600, awning: 3200 };
+  var KIT_NEAR = 640, kitParts = [], kitTris = 0;
   function buildCity() {
     var res = City3D.build();
     lights = res.lights;
@@ -276,6 +283,14 @@ var Render = (function () {
       if (name === 'terrain') terrain = { gl: up, info: info };
       else city.push({ name: name, gl: up, info: info, sectors: sectors });
       res.batches[name] = null;
+    }
+    // Blender building kit: every part drawn instanced, two levels of detail
+    kitParts = [];
+    for (var kn in res.kit) {
+      var rec = MESHES.kit[kn], d = new Float32Array(res.kit[kn]);
+      if (!rec) throw new Error('kit part missing: ' + kn);
+      kitParts.push({ name: kn, d: d, n: d.length / GLU.KSTRIDE, lod: [GLU.uploadKit(gl, rec[0]), GLU.uploadKit(gl, rec[1])],
+                      buf: [new Float32Array(d.length), new Float32Array(d.length)], cnt: [0, 0], far: KIT_FAR[kn] || 1e9 });
     }
     var g = res.ground;
     ground = { gl: GLU.upload(gl, g.mesh), ranges: g.ranges, count: g.mesh.i.length };
@@ -322,13 +337,26 @@ var Render = (function () {
     var mk = new GLU.Mesh();
     mk.cyl(0, 0, 0, 1, 1, 1, 40, [1, 1, 1], 0, 0);
     markGL = GLU.upload(gl, mk);
-    // sea plane (a 16x16 grid keeps triangles a sane size)
-    var wm = new GLU.Mesh(), L = Ground.WATER_LEVEL, z0 = Zs - 110, x0 = -9000, x1 = ww + 9000, z1 = wh + 9000;
-    var SX = (x1 - x0) / 16, SZ = (z1 - z0) / 16;
-    for (var gz = 0; gz < 16; gz++) for (var gx = 0; gx < 16; gx++) {
-      var ax = x0 + gx * SX, az = z0 + gz * SZ;
-      wm.quad([ax, L, az + SZ], [ax + SX, L, az + SZ], [ax + SX, L, az], [ax, L, az], [1, 1, 1], 0);
+    // sea: a fine grid over the island (only cells that touch water) and a coarse ring around it
+    var wm = new GLU.Mesh(), L = Ground.WATER_LEVEL, TL = CFG.TILE, SD = World.getShore(), WS = World.getWidth() + 1, C4 = 4;
+    function sea(x0, z0, x1, z1) { wm.quad([x0, L, z1], [x1, L, z1], [x1, L, z0], [x0, L, z0], [1, 1, 1], 0); }
+    for (var gz = 0; gz < World.getHeight(); gz += C4) for (var gx = 0; gx < World.getWidth(); gx += C4) {
+      var wet = false;
+      for (var cz = 0; cz <= C4 && !wet; cz++) for (var cx = 0; cx <= C4; cx++) if (SD[(gz + cz) * WS + gx + cx] < 60) { wet = true; break; }
+      if (wet) sea(gx * TL, gz * TL, (gx + C4) * TL, (gz + C4) * TL);
     }
+    var BX = [-14000, -9000, -4000, 0, ww / 2, ww, ww + 4000, ww + 9000, ww + 14000], BZ = [-14000, -9000, -4000, 0, wh / 2, wh, wh + 4000, wh + 9000, wh + 14000];
+    for (gz = 0; gz < 8; gz++) for (gx = 0; gx < 8; gx++) {
+      if (BX[gx] >= 0 && BX[gx + 1] <= ww && BZ[gz] >= 0 && BZ[gz + 1] <= wh) continue;
+      sea(BX[gx], BZ[gz], BX[gx + 1], BZ[gz + 1]);
+    }
+    // shore distance for the water shader (depth, foam)
+    shoreTex = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, shoreTex);
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.R16F, WS, World.getHeight() + 1, 0, gl.RED, gl.FLOAT, SD);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
     waterGL = GLU.upload(gl, wm);
     dynP = new Models.Dyn(DYN_MAX);
     dynGL = dynVAO(DYN_MAX * 12, null);
@@ -343,6 +371,8 @@ var Render = (function () {
 
   function buildPrograms() {
     P.lit = GLU.program(gl, SH.litVS, SH.litFS, 'lit');
+    P.kit = GLU.program(gl, SH.kitVS, SH.litFS, 'kit');
+    P.kitShadow = GLU.program(gl, SH.kitShadowVS, SH.shadowFS, 'kitShadow');
     P.shadow = GLU.program(gl, SH.shadowVS, SH.shadowFS, 'shadow');
     P.sky = GLU.program(gl, SH.skyVS, SH.skyFS, 'sky');
     P.water = GLU.program(gl, SH.waterVS, SH.waterFS, 'water');
@@ -380,7 +410,7 @@ var Render = (function () {
       GLU.initExt(gl);
       hdr = !!gl.getExtension('EXT_color_buffer_float');
       samples = Math.min(4, gl.getParameter(gl.MAX_SAMPLES) || 0);
-      ww = World.getWorldW(); wh = World.getWorldH(); Zs = World.WATER_Y * CFG.TILE;
+      ww = World.getWorldW(); wh = World.getWorldH();
       Gfx.init();
       Ground.init();
       Tex3D.init();
@@ -438,14 +468,65 @@ var Render = (function () {
   }
   // World (x, y = map y) inside the last rendered view?
   api.inView = function (x, y, h, r) { return ready ? sphereVisible(planes, x, h || 10, y, r || 30) : false; };
+  // ... inside the view last drawn for this camera (split screen keeps one frustum per camera)
+  api.inViewOf = function (cam, x, y, h, r) {
+    if (!ready) return false;
+    return sphereVisible(cam && cam._planes ? cam._planes : planes, x, h || 10, y, r || 30);
+  };
+
+  /* ---------------- views ---------------- */
+
+  var VIEWS = [], nViews = 0, FULL = [0, 0, 1, 1], UP = [0, 1, 0];
+  function viewSlot(i) {
+    return VIEWS[i] || (VIEWS[i] = {
+      V: GLU.m4(), P: GLU.m4(), VP: GLU.m4(), IVP: GLU.m4(), planes: new Float32Array(24),
+      eye: [0, 0, 0], at: [0, 0, 0], R: [1, 0, 0], U: [0, 1, 0], F: [0, 0, -1],
+      need: [], px: [0, 0, 2, 2], fov: 1
+    });
+  }
+  // rect: [x, y, w, h] as fractions of the screen, y from the top.
+  function setupView(v, cam, rect) {
+    var x0 = Math.round(rect[0] * RW), x1 = Math.round((rect[0] + rect[2]) * RW);
+    var y1 = Math.round((1 - rect[1]) * RH), y0 = Math.round((1 - rect[1] - rect[3]) * RH);
+    v.px[0] = x0; v.px[1] = y0; v.px[2] = Math.max(1, x1 - x0); v.px[3] = Math.max(1, y1 - y0);
+    for (var k = 0; k < 3; k++) { v.eye[k] = cam.eye[k]; v.at[k] = cam.at[k]; }
+    v.fov = cam.fov || 1.0;
+    GLU.lookAt(v.V, v.eye, v.at, UP);
+    GLU.perspective(v.P, v.fov, v.px[2] / v.px[3], 2, 22000);
+    GLU.mul(v.VP, v.P, v.V);
+    GLU.invert(v.IVP, v.VP);
+    extractPlanes(v.VP, v.planes);
+    var V = v.V;
+    v.R[0] = V[0]; v.R[1] = V[4]; v.R[2] = V[8];
+    v.U[0] = V[1]; v.U[1] = V[5]; v.U[2] = V[9];
+    v.F[0] = -V[2]; v.F[1] = -V[6]; v.F[2] = -V[10];
+    if (!cam._planes) cam._planes = new Float32Array(24);
+    cam._planes.set(v.planes);
+  }
+  // Points the shared drawing code (matrices, frustum, eye, ground chunks) at view v.
+  function useView(v) {
+    M.V.set(v.V); M.P.set(v.P); M.VP.set(v.VP); M.IVP.set(v.IVP);
+    planes.set(v.planes);
+    for (var k = 0; k < 3; k++) { eye[k] = v.eye[k]; camR[k] = v.R[k]; camU[k] = v.U[k]; camF[k] = v.F[k]; }
+    camTX = v.at[0]; camTZ = v.at[2];
+    needList = v.need;
+  }
+  function nearViews(x, z, d) {
+    if (!nViews) return Math.abs(x - camTX) <= d && Math.abs(z - camTZ) <= d;
+    for (var i = 0; i < nViews; i++) {
+      var a = VIEWS[i].at;
+      if (Math.abs(x - a[0]) <= d && Math.abs(z - a[2]) <= d) return true;
+    }
+    return false;
+  }
 
   /* ---------------- ground chunk cache ---------------- */
 
   var CH = 256, chunks = {}, chunkN = 0, MAXC = 44, needList = [], frameNo = 0, warm = true;
   function chunkKey(cx, cy) { return cx * 1000 + cy; }
 
-  function updateChunks(ex, ez, fx, fz) {
-    frameNo++;
+  function updateChunks(ex, ez, fx, fz, out, budget) {
+    needList = out;
     var R = 820, nx = Math.ceil(ww / CH), ny = Math.ceil(wh / CH);
     var cx0 = ex + fx * 260, cz0 = ez + fz * 260;      // bias ahead of the camera
     needList.length = 0;
@@ -457,8 +538,6 @@ var Render = (function () {
       needList.push({ cx: cx, cy: cy, d: d });
     }
     needList.sort(function (a, b) { return a.d - b.d; });
-    var budget = warm ? 12 : 1;
-    warm = false;
     for (var i = 0; i < needList.length; i++) {
       var n = needList[i], k = chunkKey(n.cx, n.cy), c = chunks[k];
       if (c) { c.last = frameNo; continue; }
@@ -468,11 +547,12 @@ var Render = (function () {
       chunks[k] = { tex: GLU.texture(gl, cv, { aniso: 16 }), last: frameNo, cx: n.cx, cy: n.cy };
       chunkN++;
     }
-    if (chunkN > MAXC) {
+    var cap = MAXC * Math.max(1, nViews);
+    if (chunkN > cap) {
       var arr = [];
       for (var key in chunks) arr.push(chunks[key]);
       arr.sort(function (a, b) { return a.last - b.last; });
-      for (var j = 0; j < arr.length && chunkN > MAXC; j++) {
+      for (var j = 0; j < arr.length && chunkN > cap; j++) {
         if (arr[j].last === frameNo) break;
         gl.deleteTexture(arr[j].tex);
         delete chunks[chunkKey(arr[j].cx, arr[j].cy)];
@@ -606,7 +686,7 @@ var Render = (function () {
     for (i = 0; i < cars.length; i++) {
       var c = cars[i];
       if (!c.active) continue;
-      if (Math.abs(c.x - camTX) > 1600 || Math.abs(c.y - camTZ) > 1600) { c._skA = null; continue; }
+      if (!nearViews(c.x, c.y, 1600)) { c._skA = null; continue; }
       var hx = Math.cos(c.angle), hy = Math.sin(c.angle);
       var fx = c.x + hx * c.len * 0.36, fy = c.y + hy * c.len * 0.36, h = (c._gh || 0);
       if (c.hp <= 0) {
@@ -673,7 +753,25 @@ var Render = (function () {
   }
 
   var POSE = { phase: 0, run: 0, sprint: 0, cycle: 16, punch: 0, down: 0, moving: 0, lod: 0 };
-  var PLG = { _lx: undefined, _ly: 0, _ph: 0, _spd: 0 }, peopleDt = 0, pplFrame = 0;
+  var peopleDt = 0, pplFrame = 0;
+  // Visible in any view? (people are posed once and drawn in every view)
+  function visAny(x, y, z, r, maxD) {
+    for (var i = 0; i < nViews; i++) {
+      var v = VIEWS[i], dx = x - v.eye[0], dy = y - v.eye[1], dz = z - v.eye[2];
+      if (dx * dx + dy * dy + dz * dz > maxD * maxD) continue;
+      if (dx * v.F[0] + dy * v.F[1] + dz * v.F[2] <= -20) continue;
+      if (sphereVisible(v.planes, x, y, z, r)) return true;
+    }
+    return false;
+  }
+  function eyeDist(x, z) {
+    var best = Infinity;
+    for (var i = 0; i < nViews; i++) {
+      var d = Math.abs(x - VIEWS[i].eye[0]) + Math.abs(z - VIEWS[i].eye[2]);
+      if (d < best) best = d;
+    }
+    return best;
+  }
   function ss(a, b, v) { var t = (v - a) / (b - a); t = t < 0 ? 0 : (t > 1 ? 1 : t); return t * t * (3 - 2 * t); }
   // Gait state from how far the (interpolated) body moved this frame: smoothed
   // ground speed picks walk / jog / sprint, distance drives the step phase.
@@ -707,25 +805,32 @@ var Render = (function () {
       if (!p.active || p.car) continue;
       if (p.down && p.fade <= 0.05) continue;
       var h = gh(p.x, p.y);
-      if (!inFront(p.x, h + 9, p.y, 1700) || !sphereVisible(planes, p.x, h + 9, p.y, 14)) continue;
+      if (!visAny(p.x, h + 9, p.y, 14, 1700)) continue;
       var look = Models.look(p, p.color);
       gait(p, p.x, p.y, look.ph);
       POSE.punch = 0; POSE.down = p.down ? 1 : 0;
-      var ce = Math.abs(p.x - eye[0]) + Math.abs(p.y - eye[2]);
-      POSE.lod = ce < 520 ? 0 : (ce < 1300 ? 1 : 2);
+      var ce = eyeDist(p.x, p.y);
+      POSE.lod = ce < 170 ? 0 : (ce < 620 ? 1 : 2);
       Models.human(dynP, p.x, h, p.y, p.dir, POSE, look);
       decal(p.x, h + 0.06, p.y, 6, 6, 0, 0, 0, 0, -0.35);
     }
-    var pl = o.player;
-    if (pl && !pl.inCar) {
+    // players: local ones (Player.p) and online ones, each with its own gait state
+    var pls = o.players || (o.player ? [o.player] : []);
+    for (i = 0; i < pls.length; i++) {
+      var pl = pls[i];
+      if (!pl || pl.inCar) continue;
       var ph = gh(pl.x, pl.y);
-      gait(PLG, pl.x, pl.y, 0);
-      if (!pl.alive) POSE.moving = 0;
+      var pg = pl._g || (pl._g = { _lx: undefined, _ly: 0, _ph: 0, _spd: 0 });
+      gait(pg, pl.x, pl.y, 0);
+      var flat = !pl.alive || pl.downT > 0;
+      if (flat) POSE.moving = 0;
       var pc = CFG.PLAYER.PUNCH_CD - (pl.punchCd || 0);
-      POSE.punch = pc >= 0 && pc < 0.3 ? Math.sin(pc / 0.3 * Math.PI) : 0;
-      POSE.down = pl.alive ? 0 : 1;
-      POSE.lod = 0;
-      Models.human(dynP, pl.x, ph, pl.y, pl.angle, POSE, Models.playerLook);
+      POSE.punch = !flat && pc >= 0 && pc < 0.3 ? Math.sin(pc / 0.3 * Math.PI) : 0;
+      POSE.down = flat ? 1 : 0;
+      var pd = eyeDist(pl.x, pl.y);
+      if (pd > 2600 && !visAny(pl.x, ph + 9, pl.y, 14, 2600)) continue;
+      POSE.lod = pd < 230 ? 0 : (pd < 800 ? 1 : 2);
+      Models.human(dynP, pl.x, ph, pl.y, pl.angle, POSE, pl.look || Models.playerLook);
       decal(pl.x, ph + 0.06, pl.y, 7, 7, 0, 0, 0, 0, -0.4);
     }
     if (dynP.nv) {
@@ -815,8 +920,10 @@ var Render = (function () {
     }
   }
 
+  var decBase = 0;
   function buildDecals(o) {
     var i;
+    decN = decBase;
     for (i = 0; i < skids.length; i++) {
       var s = skids[i], age = time - s.t;
       if (age > 30) continue;
@@ -897,6 +1004,35 @@ var Render = (function () {
       }
     }
     gl.disable(gl.CULL_FACE);
+  }
+
+  // Collects the visible instances of each kit part and draws them. The shadow
+  // pass always takes the simple meshes.
+  function drawKit(p, pl, shadowPass) {
+    var S = GLU.KSTRIDE;
+    if (!shadowPass) { u1i(p, 'uMode', 0); u1f(p, 'uNearFade', 0); u4f(p, 'uParam', 0, 0, 0, 0); kitTris = 0; }
+    bindTex(0, TX.white);
+    gl.disable(gl.CULL_FACE);
+    for (var i = 0; i < kitParts.length; i++) {
+      var k = kitParts[i], d = k.d, c0 = 0, c1 = 0, rad = k.lod[0].rad, far2 = k.far * k.far, near = KIT_NEAR + rad;
+      for (var j = 0, o = 0; j < k.n; j++, o += S) {
+        var dx = d[o] - eye[0], dz = d[o + 2] - eye[2], q = dx * dx + dz * dz;
+        if (q > far2 || !sphereVisible(pl, d[o], d[o + 1], d[o + 2], rad * d[o + 3] * 1.1)) continue;
+        var lo = shadowPass || q > near * near, b = k.buf[lo ? 1 : 0], t = lo ? c1 : c0;
+        for (var e = 0; e < S; e++) b[t + e] = d[o + e];
+        if (lo) c1 += S; else c0 += S;
+      }
+      for (var l = 0; l < 2; l++) {
+        var n = l ? c1 : c0;
+        if (!n) continue;
+        gl.bindBuffer(gl.ARRAY_BUFFER, k.lod[l].ib);
+        gl.bufferData(gl.ARRAY_BUFFER, k.buf[l], gl.DYNAMIC_DRAW, 0, n);
+        gl.bindVertexArray(k.lod[l].vao);
+        gl.drawElementsInstanced(gl.TRIANGLES, k.lod[l].count, gl.UNSIGNED_SHORT, 0, n / S);
+        if (!shadowPass) kitTris += k.lod[l].count / 3 * n / S;
+      }
+    }
+    gl.bindVertexArray(null);
   }
 
   function carModel(c) {
@@ -1010,12 +1146,15 @@ var Render = (function () {
       gl.bindVertexArray(dynGL.vao);
       gl.drawElements(gl.TRIANGLES, dynP.ni, gl.UNSIGNED_INT, 0);
     }
+    p = use(P.kitShadow);
+    uM(p, 'uVP', M.SVP); u1i(p, 'uTex', 0); u1i(p, 'uAlpha', 0);
+    drawKit(p, splanes, true);
     gl.disable(gl.POLYGON_OFFSET_FILL);
   }
 
   function fullscreen() { gl.bindVertexArray(P.emptyVAO); gl.drawArrays(gl.TRIANGLES, 0, 3); }
 
-  function bloomAndComposite(hurt, desat) {
+  function bloomAndComposite(vs, hurt, desat) {
     gl.disable(gl.DEPTH_TEST); gl.disable(gl.BLEND);
     gl.bindFramebuffer(gl.READ_FRAMEBUFFER, FB.ms);
     gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, FB.res);
@@ -1040,19 +1179,28 @@ var Render = (function () {
       bindTex(0, b.t); u2f(p, 'uDir', 0, 1.4 / a.h); fullscreen();
     }
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-    gl.viewport(0, 0, RW, RH);
     p = use(P.comp);
     u1i(p, 'uScene', 0); u1i(p, 'uB1', 1); u1i(p, 'uB2', 2); u1i(p, 'uB3', 3);
     bindTex(0, FB.resTex); bindTex(1, B[0].t); bindTex(2, B[2].t); bindTex(3, B[4].t);
-    u1f(p, 'uExpo', Lt.expo); u1f(p, 'uBloom', hdr ? 0.09 : 0.25); u1f(p, 'uHurt', hurt || 0);
-    u1f(p, 'uTime', time); u1f(p, 'uDesat', desat || 0); u1f(p, 'uScale', 1);
-    fullscreen();
+    u1f(p, 'uExpo', Lt.expo); u1f(p, 'uBloom', hdr ? 0.09 : 0.25);
+    u1f(p, 'uTime', time); u1f(p, 'uScale', 1);
+    for (var vi = 0; vi < nViews; vi++) {
+      var v = VIEWS[vi], src = vs ? vs[vi] : null;
+      gl.viewport(v.px[0], v.px[1], v.px[2], v.px[3]);
+      u4f(p, 'uRect', v.px[0] / RW, v.px[1] / RH, v.px[2] / RW, v.px[3] / RH);
+      u1f(p, 'uHurt', (src ? src.hurt : hurt) || 0);
+      u1f(p, 'uDesat', (src ? src.desat : desat) || 0);
+      fullscreen();
+    }
+    gl.viewport(0, 0, RW, RH);
   }
 
   /* ---------------- frame ---------------- */
 
   var lastNow = 0, lastTime = 0;
-  // o: { tod, peds, cars, player, markers, hurt, desat }
+  // o: { tod, peds, cars, players, markers, hurt, desat,
+  //      views: [{ cam, rect: [x, y, w, h] (screen fractions, y from top), hurt, desat }] }
+  // Without views the whole screen shows Camera (o.player alone still works too).
   api.frame = function (o) {
     if (!ready) return;
     o = o || {};
@@ -1065,39 +1213,50 @@ var Render = (function () {
     peopleDt = dt;
 
     computeLight(o.tod === undefined ? 0.5 : o.tod);
-    var cam = Camera, at = cam.at;
-    eye[0] = cam.eye[0]; eye[1] = cam.eye[1]; eye[2] = cam.eye[2];
-    camTX = at[0]; camTZ = at[2];
-    GLU.lookAt(M.V, eye, at, [0, 1, 0]);
-    GLU.perspective(M.P, cam.fov || 1.0, RW / RH, 2, 22000);
-    GLU.mul(M.VP, M.P, M.V);
-    GLU.invert(M.IVP, M.VP);
-    extractPlanes(M.VP, planes);
-    var V = M.V;
-    camR[0] = V[0]; camR[1] = V[4]; camR[2] = V[8];
-    camU[0] = V[1]; camU[1] = V[5]; camU[2] = V[9];
-    camF[0] = -V[2]; camF[1] = -V[6]; camF[2] = -V[10];
+    var vs = o.views && o.views.length ? o.views : null, vi;
+    nViews = vs ? vs.length : 1;
+    for (vi = 0; vi < nViews; vi++) setupView(viewSlot(vi), vs ? vs[vi].cam : Camera, vs ? vs[vi].rect : FULL);
+    frameNo++;
 
     var cars = o.cars || [];
-    var fl = Math.hypot(camF[0], camF[2]) || 1;
-    updateChunks(eye[0], eye[2], camF[0] / fl, camF[2] / fl);
-    collectLights(cars, at[0], at[2]);
     for (var i = 0; i < cars.length; i++) if (cars[i].active) carModel(cars[i]);
     decN = 0;
     buildPeople(o);
+    decBase = decN;
 
     var shadowOn = Lt.keyCol[0] + Lt.keyCol[1] + Lt.keyCol[2] > 0.05;
-    if (shadowOn) {
-      setupShadow(at[0] + camF[0] / fl * 220, at[1], at[2] + camF[2] / fl * 220);
-      renderShadow(o);
+    var budget = warm ? 12 : 1;
+    warm = false;
+    for (vi = 0; vi < nViews; vi++) {
+      var v = VIEWS[vi];
+      useView(v);
+      var fl = Math.hypot(camF[0], camF[2]) || 1;
+      updateChunks(eye[0], eye[2], camF[0] / fl, camF[2] / fl, v.need, budget);
+      collectLights(cars, v.at[0], v.at[2]);
+      if (shadowOn) {
+        setupShadow(v.at[0] + camF[0] / fl * 220, v.at[1], v.at[2] + camF[2] / fl * 220);
+        renderShadow(o);
+      }
+      drawView(o, v, vi === 0 ? dt : 0, shadowOn);
     }
 
+    bloomAndComposite(vs, o.hurt, o.desat);
+    var t1 = (typeof performance !== 'undefined') ? performance.now() : 0;
+    cpuMs = cpuMs * 0.9 + (t1 - now) * 0.1;
+  };
+
+  // The HDR scene for one view, into its part of the multisampled buffer.
+  function drawView(o, v, dt, shadowOn) {
+    var cars = o.cars || [];
     // main pass: sky
     gl.bindFramebuffer(gl.FRAMEBUFFER, FB.ms);
-    gl.viewport(0, 0, RW, RH);
+    gl.viewport(v.px[0], v.px[1], v.px[2], v.px[3]);
+    gl.enable(gl.SCISSOR_TEST);
+    gl.scissor(v.px[0], v.px[1], v.px[2], v.px[3]);
     gl.disable(gl.BLEND);
     gl.depthMask(true);
     gl.clear(gl.DEPTH_BUFFER_BIT);
+    gl.disable(gl.SCISSOR_TEST);
     gl.disable(gl.DEPTH_TEST);
     var p = use(P.sky);
     uM(p, 'uInvVP', M.IVP); u3v(p, 'uCamPos', eye);
@@ -1108,6 +1267,12 @@ var Render = (function () {
 
     // opaque world
     gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LESS);
+    p = use(P.kit);
+    litFrameUniforms(p, shadowOn);
+    bindTex(2, TX.light);
+    bindTex(3, TX.shadow);
+    u3v(p, 'uTint', [1, 1, 1]);
+    drawKit(p, planes, false);
     p = use(P.lit);
     litFrameUniforms(p, shadowOn);
     bindTex(2, TX.light);
@@ -1153,7 +1318,7 @@ var Render = (function () {
     u3v(p, 'uCamPos', eye); u3v(p, 'uAmb', Lt.amb); u3v(p, 'uSunDir', Lt.keyDir); u3v(p, 'uSunCol', Lt.keyCol);
     u3v(p, 'uZen', Lt.zen); u3v(p, 'uHor', Lt.hor); u3v(p, 'uSkySun', Lt.skySun); u3v(p, 'uSunDisc', Lt.sunDir);
     u1f(p, 'uTime', time); u1f(p, 'uNight', Lt.night); u1f(p, 'uFogD', Lt.fogD);
-    u1f(p, 'uZs', Zs); u1f(p, 'uLevel', Ground.WATER_LEVEL);
+    bindTex(4, shoreTex); u1i(p, 'uShore', 4); u1f(p, 'uLevel', Ground.WATER_LEVEL);
     u1i(p, 'uLightMap', 2); u2f(p, 'uWorld', ww, wh);
     u1i(p, 'uShadow', 3); u1f(p, 'uShadowOn', shadowOn ? 1 : 0);
     gl.bindVertexArray(waterGL.vao);
@@ -1190,7 +1355,7 @@ var Render = (function () {
       u1f(p, 'uFogD', Lt.fogD); u1i(p, 'uTex', 0);
       gl.bindVertexArray(sprGL.vao);
       if (sprSeg.glowEnd) {
-        u1i(p, 'uAdd', 1); u1f(p, 'uMinPx', 0.0016 * (cam.fov || 1));
+        u1i(p, 'uAdd', 1); u1f(p, 'uMinPx', 0.0016 * (v.fov || 1));
         bindTex(0, TX.glow);
         gl.drawElements(gl.TRIANGLES, sprSeg.glowEnd * 6, gl.UNSIGNED_INT, 0);
       }
@@ -1209,11 +1374,7 @@ var Render = (function () {
     gl.depthMask(true);
     gl.disable(gl.BLEND);
     gl.bindVertexArray(null);
-
-    bloomAndComposite(o.hurt, o.desat);
-    var t1 = (typeof performance !== 'undefined') ? performance.now() : 0;
-    cpuMs = cpuMs * 0.9 + (t1 - now) * 0.1;
-  };
+  }
 
   // Drops the internal resolution when frames are slow and raises it again
   // once there is headroom (a failed level is not retried for 45 s).

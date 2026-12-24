@@ -1,13 +1,15 @@
 'use strict';
 /* NEON COAST CITY - vehicle pool, arcade physics, traffic AI. Global Vehicles.
    Cars are driven by whatever sets throttle/steerInput/handbrake:
-   the player (via player.js), traffic AI (here), or police AI (police.js). */
+   a local player (via player.js), traffic AI (here), or police AI (police.js).
+   Online, another player's car is a proxy (remote: true, driver 'remote'):
+   net.js moves it, it skips physics here and acts as an immovable obstacle. */
 var Vehicles = (function () {
   var api = {};
   var list = [];
   var grid = null;          // spatial hash of active cars, rebuilt each update
   var crashSndCd = 0;       // global crash-sound cooldown
-  var POOL = 72;
+  var POOL = 96;
   var ambient = false, recycleT = 0;   // keep traffic around the player (game only)
 
   api.list = list;
@@ -18,7 +20,9 @@ var Vehicles = (function () {
       vx: 0, vy: 0, speed: 0,
       len: 34, wid: 18, color: '#4da3ff',
       hp: 80, maxHp: 80, smoke: 0,
-      driver: null,        // null | 'player' | ped object
+      driver: null,        // null | 'player' | 'remote' | ped object
+      owner: null,         // the local Player controller driving it
+      remote: false, remoteOwner: null, netKey: null, parkIdx: -1,
       isPolice: false, isTraffic: false,
       throttle: 0, steerInput: 0, handbrake: false,
       ai: null,            // { kind, update(car, dt, G) }
@@ -65,6 +69,9 @@ var Vehicles = (function () {
     c.throttle = 0; c.steerInput = 0; c.handbrake = false;
     c.ai = (opts && opts.ai) || null;
     c.honk = 0; c.stuck = 0; c.revT = 0;
+    c.owner = null; c.remote = false; c.remoteOwner = null; c.netKey = null;
+    c.parkIdx = (opts && opts.parkIdx !== undefined) ? opts.parkIdx : -1;
+    c.boost = 1; c._skA = null;
     return c;
   };
 
@@ -72,6 +79,8 @@ var Vehicles = (function () {
     if (!c) return;
     c.active = false;
     c.driver = null;
+    c.owner = null;
+    c.remote = false;
     c.ai = null;
     c.throttle = 0; c.steerInput = 0;
   };
@@ -93,6 +102,17 @@ var Vehicles = (function () {
     }
     return null;
   };
+  api.findParked = function (idx) {
+    for (var i = 0; i < list.length; i++) {
+      if (list[i].active && list[i].parkIdx === idx) return list[i];
+    }
+    return null;
+  };
+  api.setType = function (c, type) {
+    var v = CFG.VEH[type];
+    if (!v || c.type === type) return;
+    c.type = type; c.len = v.len; c.wid = v.wid; c.maxHp = v.hp;
+  };
 
   api.honk = function () {
     var c = api.playerCar();
@@ -102,7 +122,7 @@ var Vehicles = (function () {
   };
 
   api.damage = function (c, amount) {
-    if (!c.active) return;
+    if (!c.active || c.remote) return;           // an online player's car takes damage on their screen
     var wasAlive = c.hp > 0;
     c.hp -= amount;
     if (c.hp <= 0) {
@@ -114,10 +134,10 @@ var Vehicles = (function () {
         NPC.ejectDriver(c, null);
       }
       if (c.driver === 'player' && typeof Game !== 'undefined') {
-        Game.onPlayerCarWrecked();
+        Game.onPlayerCarWrecked(c);
       }
       AudioSys.crash(1);
-      Camera.addShake(8);
+      Camera.shakeAt(8, c.x, c.y);
     }
   };
 
@@ -134,9 +154,9 @@ var Vehicles = (function () {
       for (var dy = -1; dy <= 1; dy++) {
         for (var dx = -1; dx <= 1; dx++) {
           var gx = tx + dx, gy = ty + dy;
-          if (!World.isSolidTile(gx, gy)) continue;
-          var rx = gx * TILE, ry = gy * TILE;
-          var nx = U.clamp(px, rx, rx + TILE), ny = U.clamp(py, ry, ry + TILE);
+          var L = World.isSolidTile(gx, gy) ? [{ x0: gx * TILE, y0: gy * TILE, x1: gx * TILE + TILE, y1: gy * TILE + TILE }] : World.wallsAt(gx, gy);
+          for (var w = 0; w < L.length; w++) {
+          var nx = U.clamp(px, L[w].x0, L[w].x1), ny = U.clamp(py, L[w].y0, L[w].y1);
           var ddx = px - nx, ddy = py - ny;
           var d2 = ddx * ddx + ddy * ddy;
           if (d2 > r * r) continue;
@@ -158,10 +178,11 @@ var Vehicles = (function () {
               api.damage(c, (impact - 80) * 0.07);
               if (crashSndCd <= 0) {
                 AudioSys.crash(U.clamp(impact / 300, 0.3, 1));
-                Camera.addShake(U.clamp(impact / 40, 1, 7));
+                Camera.shakeAt(U.clamp(impact / 40, 1, 7), c.x, c.y);
                 crashSndCd = 0.15;
               }
             }
+          }
           }
         }
       }
@@ -245,6 +266,7 @@ var Vehicles = (function () {
         if (handledN > 4096) { handled = {}; handledN = 0; }
         handled[c._id + ':' + b._id] = true;
         handledN++;
+        if (c.remote && b.remote) return;          // two online players: their screens decide
         var rb = (b.len + b.wid) * 0.30;
         var dx = b.x - c.x, dy = b.y - c.y;
         var d2 = dx * dx + dy * dy;
@@ -253,7 +275,9 @@ var Vehicles = (function () {
         var d = Math.sqrt(d2);
         var ux = dx / d, uy = dy / d;
         var overlap = rr - d;
-        var ma = CFG.VEH[c.type].mass, mb = CFG.VEH[b.type].mass;
+        // an online player's car is an immovable obstacle here (their own screen
+        // moves it); the local car bounces off it like off a heavy wall
+        var ma = c.remote ? 1e6 : CFG.VEH[c.type].mass, mb = b.remote ? 1e6 : CFG.VEH[b.type].mass;
         var total = ma + mb;
         // separate
         c.x -= ux * overlap * (mb / total);
@@ -274,7 +298,7 @@ var Vehicles = (function () {
           api.damage(b, (impact - 60) * 0.05);
           if (crashSndCd <= 0) {
             AudioSys.crash(U.clamp(impact / 300, 0.3, 1));
-            Camera.addShake(U.clamp(impact / 50, 1, 6));
+            Camera.shakeAt(U.clamp(impact / 50, 1, 6), c.x, c.y);
             crashSndCd = 0.15;
           }
         }
@@ -418,7 +442,10 @@ var Vehicles = (function () {
       var vert = (tx % 14) < 2;
       var ang = vert ? (rand() < 0.5 ? Math.PI / 2 : -Math.PI / 2) : (rand() < 0.5 ? 0 : Math.PI);
       var pt = ['compact', 'sedan', 'sports', 'truck'][Math.floor(rand() * 4)];
-      var pc = api.spawnCar(pt, p.x, p.y, ang, {});
+      // colour from the seeded RNG too: every online client sees the same parked cars
+      var pal = pt === 'sports' ? SPORT : (pt === 'truck' ? TRUCKP : PAINT);
+      var pcol = pal[Math.floor(rand() * pal.length)];
+      var pc = api.spawnCar(pt, p.x, p.y, ang, { color: pcol, parkIdx: parked });
       if (pc) parked++;
     }
   };
@@ -427,17 +454,24 @@ var Vehicles = (function () {
 
   // Moves far-away traffic to a road segment just outside the view so the
   // streets around the player stay busy (a fixed pool feels like a full city).
+  var recycleRR = 0;
+  function nearestD2(pls, x, y) {
+    var best = Infinity;
+    for (var i = 0; i < pls.length; i++) { var d = U.dist2(x, y, pls[i].x, pls[i].y); if (d < best) best = d; }
+    return best;
+  }
   function recycleTraffic(G) {
     if (!G || !G.player) return;
-    var px = G.player.x, py = G.player.y;
+    var pls = G.players && G.players.length ? G.players : [G.player];
     var nodes = World.getNodes(), adj = World.getAdj();
-    var vr = Camera.viewRect(90);
     for (var i = 0; i < list.length; i++) {
       var c = list[i];
       if (!c.active || !c.isTraffic || !c.ai || c.ai.kind !== 'traffic' || c.driver === 'player' || c.hp <= 0) continue;
-      if (U.dist2(c.x, c.y, px, py) < 1700 * 1700) continue;
-      if (c.x > vr.left && c.x < vr.right && c.y > vr.top && c.y < vr.bottom) continue;
-      if (Camera.inView && Camera.inView(c.x, c.y, 3000)) continue;
+      if (nearestD2(pls, c.x, c.y) < 1700 * 1700) continue;
+      if (Camera.anyInRect(c.x, c.y, 90)) continue;
+      if (Camera.anyInView(c.x, c.y, 3000)) continue;
+      // respawn ahead of the players in turn, so each split-screen half has traffic
+      var anchor = pls[recycleRR++ % pls.length], px = anchor.x, py = anchor.y;
       for (var t = 0; t < 30; t++) {
         var a = Math.floor(Math.random() * nodes.length), nb = adj[a];
         if (!nb || !nb.length) continue;
@@ -447,9 +481,9 @@ var Vehicles = (function () {
         var x = nodes[a].x + (nodes[b].x - nodes[a].x) * f + Math.cos(dirA + Math.PI / 2) * CFG.LANE_OFFSET;
         var y = nodes[a].y + (nodes[b].y - nodes[a].y) * f + Math.sin(dirA + Math.PI / 2) * CFG.LANE_OFFSET;
         var d2 = U.dist2(x, y, px, py);
-        if (d2 < 600 * 600 || d2 > 1350 * 1350) continue;
-        if (x > vr.left && x < vr.right && y > vr.top && y < vr.bottom) continue;
-        if (Camera.inView && Camera.inView(x, y, 3000)) continue;
+        if (d2 > 1350 * 1350 || nearestD2(pls, x, y) < 600 * 600) continue;
+        if (Camera.anyInRect(x, y, 90)) continue;
+        if (Camera.anyInView(x, y, 3000)) continue;
         if (api.nearestCar(x, y, 50)) continue;
         c.x = x; c.y = y; c.angle = dirA; c.vx = Math.cos(dirA) * 60; c.vy = Math.sin(dirA) * 60; c.speed = 60;
         c.ai.node = a; c.ai.next = b; c.ai.wait = 0; c.stuck = 0; c.revT = 0; c._skA = null;
@@ -462,11 +496,11 @@ var Vehicles = (function () {
     crashSndCd -= dt;
     if (ambient) { recycleT -= dt; if (recycleT <= 0) { recycleT = 0.4; recycleTraffic(G); } }
     var i, c;
-    // AI controllers (skipped when the player is driving)
+    // AI controllers (skipped when a player is driving)
     for (i = 0; i < list.length; i++) {
       c = list[i];
       if (!c.active) continue;
-      if (c.driver === 'player') continue; // controls come from player.js this frame
+      if (c.driver === 'player' || c.remote) continue; // controls come from player.js / net.js
       if (c.ai && c.ai.update) { c.ai.update(c, dt, G); continue; }
       if (c.ai && c.ai.kind === 'traffic') trafficUpdate(c, dt, G);
       else if (c.driver === null) { c.throttle = 0; c.steerInput = 0; }
@@ -474,17 +508,18 @@ var Vehicles = (function () {
     // physics
     for (i = 0; i < list.length; i++) {
       c = list[i];
-      if (c.active) stepCar(c, dt);
+      if (c.active && !c.remote) stepCar(c, dt);
     }
     collideCars();
-    // engine audio for the player's car
-    var pc = api.playerCar();
-    if (pc) {
-      var v = CFG.VEH[pc.type];
-      AudioSys.setEngine(Math.abs(pc.speed) / v.maxSpeed, true);
-    } else {
-      AudioSys.setEngine(0, false);
+    // engine audio: the loudest local player's car
+    var rev = -1;
+    for (i = 0; i < list.length; i++) {
+      c = list[i];
+      if (!c.active || c.driver !== 'player') continue;
+      rev = Math.max(rev, Math.abs(c.speed) / (CFG.VEH[c.type] || CFG.VEH.sedan).maxSpeed);
     }
+    if (rev >= 0) AudioSys.setEngine(rev, true);
+    else AudioSys.setEngine(0, false);
   };
 
   api.reset = function () {

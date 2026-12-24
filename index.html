@@ -42,11 +42,23 @@
             <tr><td>M</td><td>City map</td></tr>
             <tr><td>P / Esc</td><td>Pause</td></tr>
             <tr><td>F</td><td>FPS counter</td></tr>
+            <tr><td>Gamepad</td><td>Stick drive &middot; RT/LT gas/brake &middot; A car &middot; X punch</td></tr>
+          </table>
+          <h2 class="cp-sub">Split screen</h2>
+          <table>
+            <tr><td>P1</td><td>W A S D &middot; Shift &middot; E car &middot; J / Q / click punch &middot; mouse</td></tr>
+            <tr><td>P2</td><td>Arrows &middot; R.Shift sprint/brake &middot; Enter car &middot; / punch &middot; . horn</td></tr>
+            <tr><td>Gamepads</td><td>One pad: P2 &middot; two pads: one each</td></tr>
+          </table>
+          <h2 class="cp-sub">Online</h2>
+          <table>
+            <tr><td>Enter</td><td>Chat</td></tr>
+            <tr><td>Tab (hold)</td><td>Players &amp; scores</td></tr>
           </table>
         </div>
         <div>
           <h2>Cheats</h2>
-          <div class="cp-note">Press <b>T</b> or <b>`</b> in game, type a code, Enter</div>
+          <div class="cp-note">Press <b>T</b> or <b>`</b> in game, type a code, Enter (not online)</div>
           <table class="cheats">
             <tr><td>FULLHEAL</td><td>Health + car repair</td></tr>
             <tr><td>BIGBANK</td><td>+$100,000</td></tr>
@@ -70,6 +82,15 @@
         </div>
       </div>
       <div id="controls-back">Enter / Esc &mdash; back</div>
+    </div>
+    <div id="online-panel" class="hidden">
+      <h2>Online</h2>
+      <div class="cp-note">One computer runs <b>node server/server.js</b>; everyone opens the address it prints.</div>
+      <label class="op-row"><span>Name</span><input id="op-name" type="text" maxlength="16" autocomplete="off" spellcheck="false"></label>
+      <label class="op-row"><span>Server</span><input id="op-server" type="text" maxlength="200" autocomplete="off" spellcheck="false" placeholder="ws://192.168.1.5:8080/ws"></label>
+      <label class="op-row"><span>Room</span><input id="op-room" type="text" maxlength="24" autocomplete="off" spellcheck="false" placeholder="main"></label>
+      <div id="op-status"></div>
+      <div class="op-buttons"><span id="op-connect">Connect</span><span id="op-back">Back</span></div>
     </div>
   </div>
 
@@ -99,6 +120,7 @@
   <script src="js/ground.js"></script>
   <script src="js/gl.js"></script>
   <script src="js/tex3d.js"></script>
+  <script src="js/meshes.js"></script>
   <script src="js/city3d.js"></script>
   <script src="js/models.js"></script>
   <script src="js/shaders.js"></script>
@@ -110,6 +132,7 @@
   <script src="js/npc.js"></script>
   <script src="js/police.js"></script>
   <script src="js/missions.js"></script>
+  <script src="js/net.js"></script>
   <script src="js/hud.js"></script>
   <script src="js/cheats.js"></script>
   <script src="js/title.js"></script>

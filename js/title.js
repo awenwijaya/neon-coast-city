@@ -1,11 +1,14 @@
 'use strict';
 /* NEON COAST CITY - title screen: DOM menu over a live 3D "attract mode":
    a cinematic camera that cuts between dolly / drone shots of the city at
-   different times of day. Global Title. Game owns the state machine. */
+   different times of day. Global Title. Game owns the state machine.
+   Menu: Continue, New Game, Split Screen (two players, one screen), Online
+   (a panel for name / server / room), Controls. */
 var Title = (function () {
   var api = {};
-  var open = false, items = [], sel = 0, panel = false;
+  var open = false, items = [], sel = 0, panel = false, onlineOpen = false, connecting = false;
   var onPick = null;
+  var op = {};                 // online panel elements
   var shot = 0, shotT = 0, fading = false;
   var root = null, menu = null, ctrl = null, fade = null, caption = null;
 
@@ -13,26 +16,26 @@ var Title = (function () {
   var TL = CFG.TILE;
   function lerp(a, b, t) { return a + (b - a) * t; }
   var SHOTS = [
-    { name: 'OCEAN DRIVE', tod: 0.727, dur: 14, fov: 0.85, f: function (t, e, a) {   // beach dolly into the sunset
-      e[0] = lerp(122, 96, t) * TL; e[1] = lerp(20, 30, t); e[2] = 145.2 * TL;
-      a[0] = e[0] - 640; a[1] = 46; a[2] = 139 * TL;
+    { name: 'KUTA', tod: 0.727, dur: 14, fov: 0.85, f: function (t, e, a) {          // low over the surf into the sunset
+      e[0] = lerp(106.5, 104.5, t) * TL; e[1] = lerp(26, 34, t); e[2] = lerp(122, 134, t) * TL;
+      a[0] = e[0] - 420; a[1] = 20; a[2] = e[2] + 420;
     } },
-    { name: '', tod: 0.69, dur: 15, fov: 0.8, f: function (t, e, a) {                // downtown drone orbit
-      var cx = 86.8 * TL, cy = 61.6 * TL, ang = lerp(0.55, 1.15, t), r = lerp(2300, 2050, t);
-      e[0] = cx + Math.cos(ang) * r; e[1] = lerp(1250, 1100, t); e[2] = cy + Math.sin(ang) * r;
-      a[0] = cx; a[1] = 220; a[2] = cy;
+    { name: 'MOUNT AGUNG', tod: 0.3, dur: 15, fov: 0.8, f: function (t, e, a) {      // sunrise over the rice fields
+      e[0] = lerp(160, 166, t) * TL; e[1] = lerp(150, 190, t); e[2] = lerp(86, 80, t) * TL;
+      a[0] = 183 * TL; a[1] = 260; a[2] = 57 * TL;
     } },
-    { name: '', tod: 0.925, dur: 14, fov: 0.95, f: function (t, e, a) {              // downtown at night, street level
-      e[0] = 84.6 * TL; e[1] = 17; e[2] = lerp(82, 66, t) * TL;
-      a[0] = 85.4 * TL; a[1] = 44; a[2] = e[2] - 520;
+    { name: '', tod: 0.925, dur: 14, fov: 0.95, f: function (t, e, a) {              // Denpasar at night, street level
+      e[0] = 126.6 * TL; e[1] = 17; e[2] = lerp(118, 102, t) * TL;
+      a[0] = 127.4 * TL; a[1] = 34; a[2] = e[2] - 520;
     } },
-    { name: 'BAY BRIDGE', tod: 0.776, dur: 14, fov: 0.75, f: function (t, e, a) {    // bridge, blue hour skyline
-      e[0] = (World.BRIDGE_X + 1) * TL + lerp(-10, 10, t); e[1] = lerp(34, 44, t); e[2] = lerp(158, 151, t) * TL;
-      a[0] = 82 * TL; a[1] = lerp(170, 150, t); a[2] = 70 * TL;
+    { name: 'BENOA TOLL ROAD', tod: 0.776, dur: 14, fov: 0.75, f: function (t, e, a) {
+      e[0] = lerp(131, 129, t) * TL; e[1] = lerp(44, 60, t); e[2] = lerp(158, 150, t) * TL;
+      a[0] = 126 * TL; a[1] = 30; a[2] = 126 * TL;
     } },
-    { name: '', tod: 0.345, dur: 13, fov: 0.85, f: function (t, e, a) {              // morning drone over the palms
-      e[0] = lerp(26, 50, t) * TL; e[1] = lerp(190, 150, t); e[2] = lerp(16, 36, t) * TL;
-      a[0] = e[0] + 13 * TL; a[1] = 10; a[2] = e[2] + 16 * TL;
+    { name: 'TANAH LOT', tod: 0.735, dur: 14, fov: 0.7, f: function (t, e, a) {      // the sea temple in silhouette
+      var g = lerp(0.75, 0.2, t);
+      e[0] = 81.5 * TL + Math.cos(g) * 215; e[1] = lerp(34, 48, t); e[2] = 101 * TL + Math.sin(g) * 215;
+      a[0] = 81.5 * TL; a[1] = 60; a[2] = 101 * TL;
     } }
   ];
   var E = [0, 0, 0], A = [0, 0, 0];
@@ -61,7 +64,83 @@ var Title = (function () {
     var it = items[sel];
     if (!it) return;
     if (it.act === 'controls') { setPanel(true); return; }
+    if (it.act === 'online') { setOnline(true); return; }
     if (onPick) onPick(it.act);
+  }
+
+  /* ---------------- online panel ---------------- */
+
+  function defaultServer() {
+    var loc = typeof location !== 'undefined' ? location : null;
+    if (loc && /^https?:$/.test(loc.protocol) && loc.host) return (loc.protocol === 'https:' ? 'wss://' : 'ws://') + loc.host + '/ws';
+    return 'ws://localhost:' + CFG.MP.PORT + '/ws';
+  }
+  // "192.168.1.5:8080", "http://host:8080" or "ws://host:8080/ws" all work.
+  function normServer(s) {
+    s = String(s || '').trim();
+    if (!s) return defaultServer();
+    if (/^https?:\/\//i.test(s)) s = s.replace(/^http/i, 'ws');
+    if (!/^wss?:\/\//i.test(s)) s = 'ws://' + s;
+    var m = /^(wss?:\/\/[^\/?#]+)(\/[^?#]*)?/i.exec(s);
+    if (m && (!m[2] || m[2] === '/')) s = m[1] + '/ws';
+    return s;
+  }
+  api.normServer = normServer;
+
+  function loadPrefs() {
+    var pr = {};
+    try { pr = JSON.parse(localStorage.getItem(CFG.MP.PREFS_KEY) || '{}') || {}; } catch (e) { pr = {}; }
+    return pr;
+  }
+  function savePrefs(pr) { try { localStorage.setItem(CFG.MP.PREFS_KEY, JSON.stringify(pr)); } catch (e) { /* no storage */ } }
+
+  function opStatus(msg, kind) {
+    if (!op.status) return;
+    op.status.textContent = msg || '';
+    op.status.className = kind || '';
+  }
+
+  function setOnline(on) {
+    onlineOpen = on;
+    if (!op.root) return;
+    op.root.className = on ? '' : 'hidden';
+    if (root) root.classList.toggle('panel-open', on || panel);
+    if (on) {
+      var pr = loadPrefs(), q = null;
+      try { q = typeof location !== 'undefined' ? new URLSearchParams(location.search) : null; } catch (e) { q = null; }
+      op.name.value = pr.name || ('Player' + (100 + Math.floor(Math.random() * 900)));
+      op.server.value = (q && q.get('server')) || pr.server || defaultServer();
+      op.room.value = (q && q.get('room')) || pr.room || 'main';
+      opStatus(typeof location !== 'undefined' && location.protocol === 'file:'
+        ? 'Start the server with  node server/server.js  (it also serves the game).' : '', 'hint');
+      setTimeout(function () { op.name.focus(); op.name.select(); }, 30);
+    } else {
+      if (connecting && typeof Net !== 'undefined') Net.disconnect();
+      connecting = false;
+      if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
+    }
+  }
+
+  function connect() {
+    if (connecting || !onPick) return;
+    var name = op.name.value.replace(/\s+/g, ' ').trim().slice(0, 16);
+    if (!name) { opStatus('Pick a name first.', 'error'); op.name.focus(); return; }
+    var url = normServer(op.server.value);
+    var roomName = op.room.value.toLowerCase().replace(/[^a-z0-9_-]/g, '').slice(0, 24) || 'main';
+    op.server.value = url; op.room.value = roomName;
+    savePrefs({ name: name, server: url, room: roomName });
+    if (typeof location !== 'undefined' && location.protocol === 'https:' && /^ws:/i.test(url)) {
+      opStatus('This page is on https: the server address must start with wss://', 'error');
+      return;
+    }
+    connecting = true;
+    opStatus('Connecting to ' + url + ' ...', 'busy');
+    onPick('online', { url: url, name: name, room: roomName }, function (st, msg) {
+      if (!onlineOpen) return;
+      connecting = false;
+      if (st === 'online') opStatus('Connected. Loading the city...', 'ok');
+      else opStatus(msg || 'Could not connect.', 'error');
+    });
   }
 
   function setPanel(on) {
@@ -75,15 +154,31 @@ var Title = (function () {
     root = $('title'); menu = $('menu'); ctrl = $('controls-panel'); fade = $('fade'); caption = $('title-caption');
     var back = $('controls-back');
     if (back) back.addEventListener('click', function () { setPanel(false); });
+    op.root = $('online-panel'); op.name = $('op-name'); op.server = $('op-server'); op.room = $('op-room');
+    op.status = $('op-status');
+    if (op.root) {
+      $('op-connect').addEventListener('click', connect);
+      $('op-back').addEventListener('click', function () { setOnline(false); });
+      [op.name, op.server, op.room].forEach(function (inp) {
+        inp.addEventListener('keydown', function (e) {
+          e.stopPropagation();
+          if (e.key === 'Enter') { e.preventDefault(); connect(); }
+          else if (e.key === 'Escape') { e.preventDefault(); setOnline(false); }
+        });
+      });
+    }
   };
 
   api.show = function (hasSave) {
     items = [];
     if (hasSave) items.push({ label: 'Continue', act: 'continue' });
     items.push({ label: 'New Game', act: 'new' });
+    items.push({ label: 'Split Screen', act: 'split' });
+    items.push({ label: 'Online', act: 'online' });
     items.push({ label: 'Controls', act: 'controls' });
     sel = 0; open = true;
     setPanel(false);
+    setOnline(false);
     render();
     if (root) { root.classList.remove('hidden'); root.classList.add('show'); }
     startShot(Math.floor(Math.random() * SHOTS.length));
@@ -91,6 +186,8 @@ var Title = (function () {
 
   api.hide = function () {
     open = false;
+    onlineOpen = false; connecting = false;
+    if (op.root) op.root.className = 'hidden';
     if (root) { root.classList.add('hidden'); root.classList.remove('show'); }
   };
 
@@ -118,7 +215,10 @@ var Title = (function () {
     var dn = Input.wasPressed('ArrowDown') || Input.wasPressed('KeyS');
     var go = Input.wasPressed('Enter') || Input.wasPressed('Space');
     var esc = Input.wasPressed('Escape') || Input.wasPressed('Backspace');
-    if (panel) {
+    if (onlineOpen) {
+      if (esc) setOnline(false);
+      else if (go) connect();
+    } else if (panel) {
       if (go || esc) setPanel(false);
     } else {
       if (up) { sel = (sel + items.length - 1) % items.length; mark(); }
