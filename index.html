@@ -1,0 +1,118 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>NEON COAST CITY</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <canvas id="game"></canvas>
+  <canvas id="hud"></canvas>
+
+  <!-- Title screen: menu over a live fly-over of the city -->
+  <div id="title" class="hidden">
+    <div class="title-shade"></div>
+    <div class="bar top"></div>
+    <div class="bar bottom"></div>
+    <div class="title-inner">
+      <div class="logo">
+        <div class="logo-kicker">An original open-city crime story</div>
+        <div class="logo-main"><span>NEON</span> <span>COAST</span></div>
+        <div class="logo-city"><i></i>CITY<i></i></div>
+        <div class="logo-tag">Every coast has a dark side.</div>
+      </div>
+      <ul id="menu"></ul>
+      <div class="menu-hint">&uarr; &darr; select &nbsp;&middot;&nbsp; Enter confirm</div>
+    </div>
+    <div id="title-caption"></div>
+    <div id="controls-panel" class="hidden">
+      <div class="cp-cols">
+        <div>
+          <h2>Controls</h2>
+          <table>
+            <tr><td>Mouse</td><td>Look around (click to capture)</td></tr>
+            <tr><td>W A S D / Arrows</td><td>Run &middot; Drive</td></tr>
+            <tr><td>Shift</td><td>Sprint</td></tr>
+            <tr><td>E</td><td>Enter / exit / jack a car</td></tr>
+            <tr><td>Space</td><td>Handbrake &middot; drift</td></tr>
+            <tr><td>Left click / J</td><td>Punch</td></tr>
+            <tr><td>V &middot; Wheel</td><td>Camera distance</td></tr>
+            <tr><td>H</td><td>Horn</td></tr>
+            <tr><td>M</td><td>City map</td></tr>
+            <tr><td>P / Esc</td><td>Pause</td></tr>
+            <tr><td>F</td><td>FPS counter</td></tr>
+          </table>
+        </div>
+        <div>
+          <h2>Cheats</h2>
+          <div class="cp-note">Press <b>T</b> or <b>`</b> in game, type a code, Enter</div>
+          <table class="cheats">
+            <tr><td>FULLHEAL</td><td>Health + car repair</td></tr>
+            <tr><td>BIGBANK</td><td>+$100,000</td></tr>
+            <tr><td>CLEANSLATE</td><td>Clear wanted level</td></tr>
+            <tr><td>HEATWAVE</td><td>Wanted level +2</td></tr>
+            <tr><td>TOUGHSKIN</td><td>Invincible on/off</td></tr>
+            <tr><td>ZOOMZOOM</td><td>Sports car</td></tr>
+            <tr><td>CITYCAR</td><td>Compact car</td></tr>
+            <tr><td>HEAVYLOAD</td><td>Box truck</td></tr>
+            <tr><td>SIRENSONG</td><td>Police cruiser</td></tr>
+            <tr><td>NITRO</td><td>Car boost on/off</td></tr>
+            <tr><td>QUICKFEET</td><td>Fast running on/off</td></tr>
+            <tr><td>KABOOM</td><td>Blow up nearby cars</td></tr>
+            <tr><td>HIGHNOON</td><td>Time: 12:00</td></tr>
+            <tr><td>GOLDENHOUR</td><td>Time: sunset glow</td></tr>
+            <tr><td>MIDNIGHT</td><td>Time: 23:00</td></tr>
+            <tr><td>TIMEWARP</td><td>Fast clock on/off</td></tr>
+            <tr><td>BEACHDAY</td><td>Teleport to the beach</td></tr>
+            <tr><td>DOWNTOWN</td><td>Teleport downtown</td></tr>
+          </table>
+        </div>
+      </div>
+      <div id="controls-back">Enter / Esc &mdash; back</div>
+    </div>
+  </div>
+
+  <!-- Pause / busted / wasted -->
+  <div id="overlay" class="hidden">
+    <div id="overlay-title"></div>
+    <div id="overlay-text"></div>
+  </div>
+
+  <!-- Mission result banner -->
+  <div id="banner"><div id="banner-title"></div><div id="banner-sub"></div></div>
+
+  <div id="fade"></div>
+
+  <div id="loading">
+    <div class="ld-logo">NEON COAST CITY</div>
+    <div class="ld-bar"><span></span></div>
+    <div class="ld-text">Building the city&hellip;</div>
+  </div>
+
+  <!-- Classic script tags, dependency order. NO ES modules. -->
+  <script src="js/config.js"></script>
+  <script src="js/util.js"></script>
+  <script src="js/world.js"></script>
+  <script src="js/camera.js"></script>
+  <script src="js/gfx.js"></script>
+  <script src="js/ground.js"></script>
+  <script src="js/gl.js"></script>
+  <script src="js/tex3d.js"></script>
+  <script src="js/city3d.js"></script>
+  <script src="js/models.js"></script>
+  <script src="js/shaders.js"></script>
+  <script src="js/render.js"></script>
+  <script src="js/input.js"></script>
+  <script src="js/audio.js"></script>
+  <script src="js/player.js"></script>
+  <script src="js/vehicles.js"></script>
+  <script src="js/npc.js"></script>
+  <script src="js/police.js"></script>
+  <script src="js/missions.js"></script>
+  <script src="js/hud.js"></script>
+  <script src="js/cheats.js"></script>
+  <script src="js/title.js"></script>
+  <script src="js/game.js"></script>
+</body>
+</html>

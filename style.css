@@ -1,0 +1,219 @@
+/* NEON COAST CITY - fullscreen canvas, title screen and overlays */
+* { margin: 0; padding: 0; box-sizing: border-box; }
+
+:root {
+  --display: "Futura", "Avenir Next Condensed", "Avenir Next", "Arial Black", "Helvetica Neue", Arial, sans-serif;
+  --ui: "Avenir Next Condensed", "Avenir Next", "Arial Narrow", "Helvetica Neue", Arial, sans-serif;
+  --sunset: linear-gradient(180deg, #fff3b0 0%, #ffc857 22%, #ff8a5b 48%, #ff4f8b 74%, #b44cff 100%);
+}
+
+html, body {
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: #05070c;
+  font-family: var(--ui);
+  color: #f4f6fb;
+}
+
+#game, #hud {
+  display: block;
+  position: fixed; left: 0; top: 0;
+  width: 100vw;
+  height: 100vh;
+  transition: filter 0.6s ease;
+}
+#game { cursor: crosshair; }
+#hud { pointer-events: none; z-index: 1; }
+
+/* ---------------- cheat console ---------------- */
+#cheat {
+  position: fixed; left: 50%; bottom: 120px; transform: translateX(-50%); z-index: 30;
+  display: flex; align-items: center; gap: 12px;
+  padding: 10px 16px; border-radius: 6px;
+  background: rgba(8,10,20,0.86); border: 1px solid rgba(255,255,255,0.14); border-left: 4px solid #ff6fa5;
+  box-shadow: 0 18px 50px rgba(0,0,0,0.55);
+}
+#cheat .cheat-label { font-weight: 800; letter-spacing: 3px; font-size: 13px; color: #ff9ec4; }
+#cheat input {
+  width: 300px; background: transparent; border: none; outline: none;
+  color: #fff; font: 700 20px/1.2 var(--ui); letter-spacing: 3px; text-transform: uppercase;
+}
+#cheat input::placeholder { color: rgba(255,255,255,0.35); letter-spacing: 1px; text-transform: none; font-weight: 500; font-size: 15px; }
+
+.hidden { display: none !important; }
+
+/* ---------------- loading ---------------- */
+#loading {
+  position: fixed; inset: 0; z-index: 50;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 22px;
+  background: radial-gradient(ellipse at 50% 60%, #1b1030 0%, #05070c 70%);
+  transition: opacity 0.6s ease;
+}
+.ld-logo {
+  font-family: var(--display); font-weight: 900; font-style: italic;
+  font-size: 34px; letter-spacing: 8px;
+  background: var(--sunset); -webkit-background-clip: text; background-clip: text; color: transparent;
+}
+.ld-bar { width: 240px; height: 3px; background: rgba(255,255,255,0.12); overflow: hidden; border-radius: 2px; }
+.ld-bar span {
+  display: block; width: 40%; height: 100%;
+  background: linear-gradient(90deg, transparent, #ff6fa5, #ffd27a, transparent);
+  animation: ld 1.1s ease-in-out infinite;
+}
+@keyframes ld { from { transform: translateX(-100%); } to { transform: translateX(260%); } }
+.ld-text { font-size: 13px; letter-spacing: 3px; text-transform: uppercase; color: rgba(255,255,255,0.55); }
+
+/* ---------------- title ---------------- */
+#title {
+  position: fixed; inset: 0; z-index: 20;
+  user-select: none;
+  animation: titleIn 1.4s ease both;
+}
+@keyframes titleIn { from { opacity: 0; } to { opacity: 1; } }
+
+.title-shade {
+  position: absolute; inset: 0; pointer-events: none;
+  background:
+    linear-gradient(90deg, rgba(4,6,14,0.86) 0%, rgba(4,6,14,0.55) 34%, rgba(4,6,14,0) 62%),
+    radial-gradient(ellipse at 80% 110%, rgba(255,90,140,0.18), transparent 60%);
+}
+#title .bar { position: absolute; left: 0; right: 0; height: 7vh; background: #000; pointer-events: none; }
+#title .bar.top { top: 0; }
+#title .bar.bottom { bottom: 0; }
+
+.title-inner {
+  position: absolute; left: 7vw; top: 50%; transform: translateY(-52%);
+  display: flex; flex-direction: column; gap: 5.5vh;
+  transition: opacity 0.3s ease, transform 0.3s ease;
+}
+#title.panel-open .title-inner { opacity: 0.12; transform: translateY(-52%) translateX(-14px); }
+
+.logo { display: flex; flex-direction: column; }
+.logo-kicker {
+  font-size: 13px; letter-spacing: 5px; text-transform: uppercase;
+  color: rgba(255,255,255,0.62); margin-bottom: 6px; padding-left: 4px;
+}
+.logo-main {
+  font-family: var(--display); font-weight: 900; font-style: italic;
+  font-size: clamp(56px, 8.6vw, 128px); line-height: 0.92; letter-spacing: -1px;
+  background: var(--sunset); -webkit-background-clip: text; background-clip: text; color: transparent;
+  filter: drop-shadow(0 6px 22px rgba(255,80,140,0.35)) drop-shadow(0 2px 0 rgba(0,0,0,0.6));
+  white-space: nowrap;
+}
+.logo-city {
+  display: flex; align-items: center; gap: 18px;
+  font-family: var(--display); font-weight: 700;
+  font-size: clamp(22px, 2.6vw, 38px); letter-spacing: 1.1em;
+  color: transparent; -webkit-text-stroke: 1.5px #7ff3ff;
+  text-shadow: 0 0 18px rgba(80,230,255,0.55);
+  margin-top: 10px; padding-left: 6px;
+}
+.logo-city i { display: block; height: 2px; flex: 0 0 64px; background: linear-gradient(90deg, transparent, #7ff3ff); box-shadow: 0 0 10px #29e6ff; }
+.logo-city i:last-child { background: linear-gradient(90deg, #7ff3ff, transparent); margin-left: -1.1em; }
+.logo-tag {
+  margin-top: 14px; padding-left: 4px;
+  font-size: 17px; font-style: italic; letter-spacing: 1px; color: rgba(255,232,214,0.82);
+}
+
+#menu { list-style: none; display: flex; flex-direction: column; gap: 4px; }
+#menu li {
+  position: relative; cursor: pointer;
+  font-family: var(--ui); font-weight: 700; text-transform: uppercase;
+  font-size: 26px; letter-spacing: 4px;
+  color: rgba(255,255,255,0.5);
+  padding: 8px 22px 8px 26px; width: max-content; min-width: 300px;
+  transition: color 0.15s ease, padding 0.2s ease, background 0.2s ease;
+}
+#menu li::before {
+  content: ""; position: absolute; left: 0; top: 50%; width: 4px; height: 0;
+  background: linear-gradient(180deg, #ffc857, #ff4f8b); transform: translateY(-50%);
+  transition: height 0.2s ease;
+}
+#menu li.sel {
+  color: #fff; padding-left: 34px;
+  background: linear-gradient(90deg, rgba(255,79,139,0.28), rgba(255,79,139,0) 85%);
+  text-shadow: 0 0 18px rgba(255,140,170,0.5);
+}
+#menu li.sel::before { height: 100%; }
+.menu-hint { font-size: 12px; letter-spacing: 3px; text-transform: uppercase; color: rgba(255,255,255,0.4); padding-left: 26px; }
+
+#title-caption {
+  position: absolute; right: 5vw; bottom: calc(7vh + 22px);
+  font-size: 14px; letter-spacing: 4px; color: rgba(255,255,255,0.78);
+  padding-left: 54px; pointer-events: none;
+  text-shadow: 0 1px 6px rgba(0,0,0,0.8);
+}
+#title-caption::before {
+  content: ""; position: absolute; left: 0; top: 50%; width: 40px; height: 1px; background: rgba(255,255,255,0.6);
+}
+
+#controls-panel {
+  position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%);
+  width: max-content; max-width: 96vw; max-height: 94vh; overflow: auto; padding: 24px 36px 18px;
+  background: rgba(8,10,20,0.84); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
+  border: 1px solid rgba(255,255,255,0.12); border-top: 3px solid #ff6fa5;
+  border-radius: 6px; box-shadow: 0 30px 80px rgba(0,0,0,0.6);
+}
+.cp-cols { display: flex; gap: 44px; align-items: flex-start; }
+.cp-note { font-size: 13px; color: rgba(255,255,255,0.6); margin: -8px 0 10px; }
+.cp-note b { color: #ffd27a; }
+#controls-panel table.cheats { font-size: 15px; }
+#controls-panel table.cheats td { padding: 3px 0; }
+#controls-panel table.cheats td:first-child { padding-right: 36px; }
+#controls-panel table.cheats td:first-child { color: #ff9ec4; font-family: ui-monospace, Menlo, Consolas, monospace; letter-spacing: 0; font-size: 14px; }
+#controls-panel h2 {
+  font-family: var(--display); font-style: italic; font-weight: 900; font-size: 28px; letter-spacing: 2px; margin-bottom: 12px;
+  background: var(--sunset); -webkit-background-clip: text; background-clip: text; color: transparent;
+}
+#controls-panel table { border-collapse: collapse; width: 100%; font-size: 15px; }
+#controls-panel td { padding: 4px 0; border-bottom: 1px solid rgba(255,255,255,0.07); white-space: nowrap; }
+#controls-panel td:first-child { color: #ffd27a; font-weight: 700; letter-spacing: 1px; padding-right: 30px; white-space: nowrap; }
+#controls-panel td:last-child { color: rgba(255,255,255,0.85); }
+#controls-back { margin-top: 20px; font-size: 12px; letter-spacing: 3px; text-transform: uppercase; color: rgba(255,255,255,0.5); cursor: pointer; }
+
+/* ---------------- overlay: pause / busted / wasted ---------------- */
+#overlay {
+  position: fixed; inset: 0; z-index: 10;
+  display: none; flex-direction: column; align-items: center; justify-content: center; gap: 14px;
+  text-align: center; user-select: none; pointer-events: none;
+}
+#overlay-title {
+  font-family: var(--display); font-weight: 900; font-style: italic;
+  font-size: clamp(54px, 9vw, 120px); letter-spacing: 6px; line-height: 1;
+}
+#overlay-text { font-size: 18px; letter-spacing: 4px; text-transform: uppercase; color: rgba(255,255,255,0.85); white-space: pre; }
+
+#overlay.paused #overlay-title { color: #fff; letter-spacing: 14px; font-style: normal; font-weight: 700; font-size: 64px; }
+#overlay.paused #overlay-text { color: rgba(255,255,255,0.6); font-size: 14px; }
+
+#overlay.busted, #overlay.wasted {
+  background: linear-gradient(180deg, transparent 38%, rgba(0,0,0,0.62) 42%, rgba(0,0,0,0.62) 60%, transparent 64%);
+  animation: dead 0.9s ease both;
+}
+#overlay.busted #overlay-title { color: #8fc3ff; text-shadow: 0 0 30px rgba(80,140,255,0.55), 0 4px 0 rgba(0,0,0,0.6); }
+#overlay.wasted #overlay-title { color: #ff3b4a; text-shadow: 0 0 30px rgba(255,40,60,0.5), 0 4px 0 rgba(0,0,0,0.6); }
+@keyframes dead {
+  from { opacity: 0; transform: scale(1.12); letter-spacing: 30px; }
+  to { opacity: 1; transform: scale(1); }
+}
+
+/* ---------------- mission banner ---------------- */
+#banner {
+  position: fixed; left: 0; right: 0; top: 24vh; z-index: 9;
+  display: flex; flex-direction: column; align-items: center; gap: 6px;
+  padding: 18px 0 16px; pointer-events: none;
+  background: linear-gradient(90deg, transparent, rgba(0,0,0,0.6) 25%, rgba(0,0,0,0.6) 75%, transparent);
+  opacity: 0; transform: translateY(-10px); transition: opacity 0.4s ease, transform 0.4s ease;
+}
+#banner.show { opacity: 1; transform: translateY(0); }
+#banner-title { font-family: var(--display); font-weight: 900; font-style: italic; font-size: 40px; letter-spacing: 3px; }
+#banner.good #banner-title { background: var(--sunset); -webkit-background-clip: text; background-clip: text; color: transparent; }
+#banner.bad #banner-title { color: #ff5263; }
+#banner-sub { font-size: 14px; letter-spacing: 4px; text-transform: uppercase; color: rgba(255,255,255,0.75); }
+
+/* ---------------- transitions ---------------- */
+#fade {
+  position: fixed; inset: 0; z-index: 30; background: #000;
+  opacity: 0; pointer-events: none; transition: opacity 0.6s ease;
+}
